@@ -98,7 +98,8 @@ class InvocationMetricsRecorder:
         if invocation.monotonic_start_s is not None:
             end = (
                 invocation.monotonic_end_s
-                if invocation.end_time_unix_nano is not None and error_type is None
+                if invocation.end_time_unix_nano is not None
+                and error_type is None
                 else None
             )
             duration_seconds = max(

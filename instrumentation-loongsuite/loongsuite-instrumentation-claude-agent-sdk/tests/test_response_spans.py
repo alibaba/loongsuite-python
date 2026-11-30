@@ -108,10 +108,15 @@ async def test_split_responses_keep_parts_usage_and_tool_parent(
             ],
         ),
         ("r2", [ToolUseBlock("t3", "Glob", {"pattern": "*.rst"})]),
-        ("r3", [ThinkingBlock("Done", "not-exported"), TextBlock("Found files")]),
+        (
+            "r3",
+            [ThinkingBlock("Done", "not-exported"), TextBlock("Found files")],
+        ),
     ):
         messages.extend(
-            AssistantMessage([block], MODEL, usage=PER_RESPONSE, message_id=response_id)
+            AssistantMessage(
+                [block], MODEL, usage=PER_RESPONSE, message_id=response_id
+            )
             for block in blocks
         )
         if results := [
@@ -140,11 +145,18 @@ async def test_split_responses_keep_parts_usage_and_tool_parent(
     ]
     assert [_usage(span) for span in chats] == [(100, 42)] * 3
     assert [
-        [part["type"] for part in _messages(span)[0]["parts"]] for span in chats
-    ] == [["reasoning", "tool_call", "tool_call"], ["tool_call"], ["reasoning", "text"]]
+        [part["type"] for part in _messages(span)[0]["parts"]]
+        for span in chats
+    ] == [
+        ["reasoning", "tool_call", "tool_call"],
+        ["tool_call"],
+        ["reasoning", "text"],
+    ]
     assert "not-exported" not in chats[0].attributes["gen_ai.output.messages"]
     assert _messages(chats[0])[0]["finish_reason"] == "tool_calls"
-    (agent,) = [span for span in spans if span.name.startswith("invoke_agent ")]
+    (agent,) = [
+        span for span in spans if span.name.startswith("invoke_agent ")
+    ]
     assert _usage(agent) == (300, 126)
     tools = [span for span in spans if span.name.startswith("execute_tool ")]
     assert len(tools) == 3
@@ -191,7 +203,7 @@ async def test_final_response_closes_without_a_result(
     message = AssistantMessage([TextBlock("a")], MODEL, message_id="r1")
     stream = _instrumented([message], tracer_provider)
     if abort:
-        assert await anext(stream) is message
+        assert await stream.__anext__() is message
         await stream.aclose()
     else:
         assert [item async for item in stream] == [message]
@@ -201,7 +213,9 @@ async def test_final_response_closes_without_a_result(
 
 
 @pytest.mark.asyncio
-async def test_no_response_id_keeps_legacy_behavior(tracer_provider, span_exporter):
+async def test_no_response_id_keeps_legacy_behavior(
+    tracer_provider, span_exporter
+):
     messages = [
         AssistantMessage([ToolUseBlock("t1", "Glob", {})], MODEL),
         UserMessage([ToolResultBlock("t1", "found")]),
@@ -219,8 +233,12 @@ async def test_no_response_id_keeps_legacy_behavior(tracer_provider, span_export
 
 @pytest.mark.asyncio
 @needs_response_id
-async def test_chat_duration_ends_before_tool_result(tracer_provider, span_exporter):
-    first = AssistantMessage([ToolUseBlock("t1", "Glob", {})], MODEL, message_id="r1")
+async def test_chat_duration_ends_before_tool_result(
+    tracer_provider, span_exporter
+):
+    first = AssistantMessage(
+        [ToolUseBlock("t1", "Glob", {})], MODEL, message_id="r1"
+    )
     result = UserMessage([ToolResultBlock("t1", "found")])
     reader = InMemoryMetricReader()
     meter_provider = MeterProvider(metric_readers=[reader])

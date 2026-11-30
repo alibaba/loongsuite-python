@@ -1141,7 +1141,8 @@ class AssistantTurnTracker:
                 if parts:
                     input_messages.append(
                         InputMessage(
-                            role=role, parts=list(parts) if response_id else parts
+                            role=role,
+                            parts=list(parts) if response_id else parts,
                         )
                     )
             elif "content" in hist_msg:
@@ -1244,7 +1245,10 @@ class AssistantTurnTracker:
 
     def close_response_turn(self) -> None:
         """Finalize an identified response before processing a non-fragment."""
-        if self.current_llm_invocation and self.current_llm_invocation.response_id:
+        if (
+            self.current_llm_invocation
+            and self.current_llm_invocation.response_id
+        ):
             self.close_llm_turn()
 
     def close_llm_turn(self) -> None:
