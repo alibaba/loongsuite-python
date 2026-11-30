@@ -96,8 +96,14 @@ class InvocationMetricsRecorder:
         # Calculate duration from span timing or invocation monotonic start
         duration_seconds: Optional[float] = None
         if invocation.monotonic_start_s is not None:
+            end = (
+                invocation.monotonic_end_s
+                if invocation.end_time_unix_nano is not None and error_type is None
+                else None
+            )
             duration_seconds = max(
-                timeit.default_timer() - invocation.monotonic_start_s,
+                (timeit.default_timer() if end is None else end)
+                - invocation.monotonic_start_s,
                 0.0,
             )
 

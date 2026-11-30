@@ -264,7 +264,10 @@ class TelemetryHandler:
                 self.detach_llm_context(invocation)
             finally:
                 if span.is_recording():
-                    span.end()
+                    if invocation.end_time_unix_nano is not None:
+                        span.end(end_time=invocation.end_time_unix_nano)
+                    else:
+                        span.end()
         return invocation
 
     def fail_llm(  # pylint: disable=no-self-use

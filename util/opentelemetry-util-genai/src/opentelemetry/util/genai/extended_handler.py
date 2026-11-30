@@ -254,7 +254,8 @@ class ExtendedTelemetryHandler(MultimodalProcessingMixin, TelemetryHandler):  # 
             return invocation
 
         # Record actual end time
-        invocation.monotonic_end_s = timeit.default_timer()
+        if invocation.monotonic_end_s is None:
+            invocation.monotonic_end_s = timeit.default_timer()
 
         # Try async multimodal processing
         if self.process_multimodal_stop(invocation, method="stop_llm"):  # pylint: disable=unexpected-keyword-arg
