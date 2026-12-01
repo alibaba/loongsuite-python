@@ -166,6 +166,75 @@ async def test_split_responses_keep_parts_usage_and_tool_parent(
 
 @pytest.mark.asyncio
 @needs_response_id
+async def test_response_parent_follows_sdk_task_id_with_overlapping_tasks(
+    tracer_provider, span_exporter
+):
+    messages = [
+        AssistantMessage(
+            [
+                ToolUseBlock("task-a", "Task", {"subagent_type": "worker-a"}),
+                ToolUseBlock("task-b", "Task", {"subagent_type": "worker-b"}),
+            ],
+            MODEL,
+            message_id="launch",
+        ),
+        AssistantMessage(
+            [ToolUseBlock("glob-a", "Glob", {})],
+            MODEL,
+            parent_tool_use_id="task-a",
+            message_id="worker-a-response",
+        ),
+        UserMessage(
+            [ToolResultBlock("glob-a", "found")], parent_tool_use_id="task-a"
+        ),
+        AssistantMessage(
+            [TextBlock("Worker B done")],
+            MODEL,
+            parent_tool_use_id="task-b",
+            message_id="worker-b-response",
+        ),
+        AssistantMessage(
+            [ToolUseBlock("glob-root", "Glob", {})],
+            MODEL,
+            message_id="root-response",
+        ),
+        UserMessage(
+            [
+                ToolResultBlock("glob-root", "found"),
+                ToolResultBlock("task-b", "done"),
+                ToolResultBlock("task-a", "done"),
+            ],
+            tool_use_result={},
+        ),
+        _result(),
+    ]
+
+    async for _ in _instrumented(messages, tracer_provider):
+        pass
+
+    spans = span_exporter.get_finished_spans()
+    span_names = {span.context.span_id: span.name for span in spans}
+    assert {
+        span.attributes["gen_ai.response.id"]: span_names[span.parent.span_id]
+        for span in _chat_spans(span_exporter)
+    } == {
+        "launch": "invoke_agent claude-agent",
+        "worker-a-response": "invoke_agent worker-a",
+        "worker-b-response": "invoke_agent worker-b",
+        "root-response": "invoke_agent claude-agent",
+    }
+    assert {
+        span.attributes["gen_ai.tool.call.id"]: span_names[span.parent.span_id]
+        for span in spans
+        if span.name == "execute_tool Glob"
+    } == {
+        "glob-a": "invoke_agent worker-a",
+        "glob-root": "invoke_agent claude-agent",
+    }
+
+
+@pytest.mark.asyncio
+@needs_response_id
 async def test_missing_usage_does_not_inherit_agent_total(
     tracer_provider, span_exporter
 ):

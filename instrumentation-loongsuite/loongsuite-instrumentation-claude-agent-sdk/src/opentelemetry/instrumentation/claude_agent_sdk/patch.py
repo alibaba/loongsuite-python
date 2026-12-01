@@ -546,10 +546,14 @@ def _process_assistant_message(
         invocation = turn_tracker.current_llm_invocation
         if invocation is None or invocation.response_id != response_id:
             turn_tracker.close_llm_turn()
-            response_parent = (
-                active_task_stack[-1]["subagent"]
-                if active_task_stack
-                else agent_invocation
+            parent_tool_use_id = getattr(msg, "parent_tool_use_id", None)
+            response_parent = next(
+                (
+                    task["subagent"]
+                    for task in reversed(active_task_stack)
+                    if task["tool_use_id"] == parent_tool_use_id
+                ),
+                agent_invocation,
             )
             invocation = turn_tracker.start_llm_turn(
                 msg,
