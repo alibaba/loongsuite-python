@@ -132,6 +132,7 @@
   loongsuite-instrument \
     --traces_exporter console \
     --metrics_exporter console \
+    --logs_exporter none \
     --service_name demo \
     python demo.py
   ```
@@ -275,6 +276,7 @@ loongsuite-instrument \
   loongsuite-instrument \
     --traces_exporter console \
     --metrics_exporter console \
+    --logs_exporter none \
     --service_name demo \
     python demo.py
   ```

@@ -30,7 +30,7 @@ After installing your application's dependencies, run these commands in the same
 ```bash
 pip install loongsuite-distro
 loongsuite-bootstrap -a install --latest --auto-detect
-loongsuite-instrument --traces_exporter console python app.py
+loongsuite-instrument --traces_exporter console --metrics_exporter none --logs_exporter none python app.py
 ```
 
 Replace `app.py` with your application's entry point. Bootstrap installs the released instrumentation for libraries it detects in the environment.

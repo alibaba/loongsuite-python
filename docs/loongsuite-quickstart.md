@@ -132,6 +132,7 @@ Recommended integration approach: **automatic instrumentation** with **`loongsui
   loongsuite-instrument \
     --traces_exporter console \
     --metrics_exporter console \
+    --logs_exporter none \
     --service_name demo \
     python demo.py
   ```
@@ -263,6 +264,7 @@ For applications where you can edit code and want explicit control over OpenTele
   loongsuite-instrument \
     --traces_exporter console \
     --metrics_exporter console \
+    --logs_exporter none \
     --service_name demo \
     python demo.py
   ```

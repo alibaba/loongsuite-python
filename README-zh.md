@@ -30,7 +30,7 @@ LoongSuite 生态还包括：
 ```bash
 pip install loongsuite-distro
 loongsuite-bootstrap -a install --latest --auto-detect
-loongsuite-instrument --traces_exporter console python app.py
+loongsuite-instrument --traces_exporter console --metrics_exporter none --logs_exporter none python app.py
 ```
 
 将 `app.py` 换成你的应用入口。Bootstrap 会检测环境中已安装的库，并安装对应的已发布埋点包。
