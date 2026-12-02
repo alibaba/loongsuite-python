@@ -1,5 +1,7 @@
 # Jaeger + Elasticsearch Deployment Guide
 
+**English** | [简体中文](deploy-Jaeger&Elasticsearch.md)
+
 ### K8S Deployment (kubectl)
 
 1. Create namespace
