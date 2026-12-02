@@ -127,7 +127,7 @@ See the [general-purpose instrumentation catalog](instrumentation/README.md) for
 
 ## Contributing
 
-See the [contributing guide](CONTRIBUTING-loongsuite-zh.md) (简体中文).
+See the contributing guide in [English](CONTRIBUTING-loongsuite.md) or [简体中文](CONTRIBUTING-loongsuite-zh.md).
 
 ### Maintainers
 

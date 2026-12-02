@@ -1,5 +1,7 @@
 # 纯文字电商客服
 
+[English](README.md) | **简体中文**
+
 本示例展示一个使用 LoongSuite 自动埋点的小型中文 LangGraph 电商客服工作流。
 示例只接受文字：不包含图片输入、文件上传、浏览器 UI 或多模态模型。
 
@@ -98,7 +100,7 @@ loongsuite-instrument python app.py \
 | 1 | `intent_router` | LLM 结构化识别售前、售后或意图不明 | 一次路由 LLM 调用 |
 | 2 | 条件路由 | 只选择一个专业分支；低置信度进入澄清 | LangGraph 节点和边 |
 | 3 | `presales_agent` / `aftersales_agent` | 独立 ReAct Agent 思考并选择工具 | Agent、ReAct Step、LLM |
-| 4 | 虚构工具 | 查询商品/库存，或订单/政策/问题处理建议 | Tool Span 及工具参数、结果 |
+| 4 | 虚构工具 | 查询商品/库存，或订单/政策/问题处理建议 | Tool Span，启用内容采集时包含工具参数和结果 |
 | 5 | `response_review` | LLM 根据草稿和工具证据润色终审 | 最终审查 LLM 调用 |
 
 售前 Agent 可以使用 `search_product_catalog`、`query_product_knowledge` 和

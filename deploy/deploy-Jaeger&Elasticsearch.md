@@ -1,5 +1,7 @@
 # Jaeger+部署指南：使用 Elasticsearch 作为存储后端
 
+[English](deploy-Jaeger&Elasticsearch-en.md) | **简体中文**
+
 ### K8S 部署（kubectl）
 
 1.  创建命名空间

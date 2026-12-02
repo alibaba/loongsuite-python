@@ -125,7 +125,7 @@ Web 框架、数据库及其他组件的支持情况，见[通用埋点目录](i
 
 ## 参与贡献
 
-请参阅[贡献指南](CONTRIBUTING-loongsuite-zh.md)。
+请参阅贡献指南：[简体中文](CONTRIBUTING-loongsuite-zh.md) · [English](CONTRIBUTING-loongsuite.md)。
 
 ### 维护者
 

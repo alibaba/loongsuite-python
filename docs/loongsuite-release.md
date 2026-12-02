@@ -1,5 +1,7 @@
 # LoongSuite Python Agent 发布完整指南
 
+[English](loongsuite-release-en.md) | **简体中文**
+
 本文档涵盖 LoongSuite Python Agent 的架构设计、发布流程、用户安装、开发调试及维护指南。
 
 ## 目录
@@ -51,6 +53,7 @@ LoongSuite Python Agent 是基于 [OpenTelemetry Python Contrib](https://github.
 |---------|--------|------|
 | **util-genai** | `util/opentelemetry-util-genai` | GenAI 工具库，提供通用的 span 处理、token 计算等功能 |
 | **distro** | `loongsuite-distro` | 发行版入口，提供 `loongsuite-bootstrap` 和 `loongsuite-instrument` 命令 |
+| **site bootstrap** | `loongsuite-site-bootstrap` | 启用后在 Python 启动时加载发行版 |
 | **GenAI instrumentations** | `instrumentation-genai/*` | 来自上游的 GenAI 插桩，如 OpenAI、VertexAI 等 |
 | **LoongSuite instrumentations** | `instrumentation-loongsuite/*` | LoongSuite 自研插桩，如 DashScope、AgentScope、MCP 等 |
 | **标准 instrumentations** | `instrumentation/*` | 标准微服务插桩（Flask、Django、Redis 等），由上游发布 |
@@ -63,6 +66,7 @@ LoongSuite 采用**双轨发布策略**：
 |-----------|----------|------|------|
 | `loongsuite-otel-util-genai` | **PyPI** | `util/opentelemetry-util-genai` | 重命名后发布 |
 | `loongsuite-distro` | **PyPI** | `loongsuite-distro` | 引导器 |
+| `loongsuite-site-bootstrap` | **PyPI** | `loongsuite-site-bootstrap` | Python 启动时加载发行版 |
 | `loongsuite-instrumentation-*`（`instrumentation-loongsuite/*`） | **PyPI** | 各插件目录 | 与 release 版本对齐的独立 wheel（`agno` / `mcp` / `dify` 暂不上 PyPI，见构建脚本 FIXME） |
 | `loongsuite-instrumentation-*` | **GitHub Release** | `instrumentation-genai/*` + `instrumentation-loongsuite/*` | 仍打入 tar.gz，供 bootstrap 离线安装 |
 | `opentelemetry-instrumentation-*` | **PyPI (上游)** | `instrumentation/*` | 由上游 OpenTelemetry 发布 |
@@ -203,12 +207,14 @@ def depends_on_util_genai(pyproject_path: Path) -> bool:
 # 1. 安装 loongsuite-distro (从 PyPI)
 pip install loongsuite-distro
 
-# 2. 安装所有 instrumentations
-loongsuite-bootstrap -a install --version 0.1.0
+# 2. 根据已安装的库安装 instrumentation
+loongsuite-bootstrap -a install --latest --auto-detect
 
-# 3. 运行你的应用（自动注入探针）
-loongsuite-instrument python app.py
+# 3. 自动注入探针并将链路输出到控制台
+loongsuite-instrument --traces_exporter console --metrics_exporter none --logs_exporter none python app.py
 ```
+
+OTLP 导出、代码接入和 site bootstrap 的配置见[接入指南](loongsuite-quickstart-zh.md)。
 
 ### 3.2 安装选项
 
@@ -482,16 +488,12 @@ git push origin v0.1.0
 
 #### PyPI / Test PyPI 发布配置
 
-**发布到生产 PyPI（二选一）：**
+**发布到生产 PyPI：**通过 OIDC Trusted Publishing。
 
-1. **API Token**：在 GitHub 仓库 Settings → Secrets → Actions 中添加：
-   - `PYPI_API_TOKEN`：从 [pypi.org/manage/account/token/](https://pypi.org/manage/account/token/) 创建
-
-2. **OIDC Trusted Publishing**（推荐）：
-   - PyPI 项目设置 → Publishing → Add a new pending publisher
-   - Owner: `alibaba`，Repository: `loongsuite-python`
-   - Workflow: `loongsuite-release.yml`，Environment: `pypi`
-   - 在 GitHub 仓库中创建 Environment `pypi`（Settings → Environments）
+- 在 PyPI 项目设置中打开 Publishing，添加发布者。
+- Owner 为 `alibaba`，Repository 为 `loongsuite-python`。
+- Workflow 为 `loongsuite-release.yml`，Environment 为 `pypi`。
+- 在 GitHub 仓库的 Settings → Environments 中创建 `pypi` 环境。
 
 **发布到 Test PyPI（测试用）：**
 
@@ -501,7 +503,7 @@ git push origin v0.1.0
 
 **重要说明：**
 
-- `dist-pypi/` 中的 `loongsuite_otel_util_genai-*.whl`、`loongsuite_distro-*.whl` 以及 `loongsuite_instrumentation_*.whl`（`instrumentation-loongsuite` 中当前参与 PyPI 构建的插件；`agno` / `mcp` / `dify` 暂排除）会上传到 PyPI；每个新插件首次发布前需在 PyPI 上完成项目/Trusted Publisher 配置
+- `dist-pypi/` 中的 `loongsuite_otel_util_genai-*.whl`、`loongsuite_distro-*.whl`、`loongsuite_site_bootstrap-*.whl` 以及 `loongsuite_instrumentation_*.whl`（`instrumentation-loongsuite` 中当前参与 PyPI 构建的插件；`agno` / `mcp` / `dify` 暂排除）会上传到 PyPI；每个新插件首次发布前需在 PyPI 上完成项目/Trusted Publisher 配置
 - `loongsuite-python-*.tar.gz` 仅用于 GitHub Release，**禁止**上传到 PyPI
 
 ### 5.4 Post-Release PR
@@ -581,8 +583,8 @@ git remote add upstream https://github.com/open-telemetry/opentelemetry-python-c
 # 2. 获取上游更新
 git fetch upstream
 
-# 3. 切换到主分支
-git checkout main
+# 3. 从主分支创建同步分支
+git switch -c sync/opentelemetry-python-contrib main
 
 # 4. 合并上游更新
 git merge upstream/main
@@ -590,9 +592,11 @@ git merge upstream/main
 # 5. 解决冲突（如有）
 # ...
 
-# 6. 推送到我们的仓库
-git push origin main
+# 6. 推送同步分支
+git push origin sync/opentelemetry-python-contrib
 ```
+
+提交以 LoongSuite `main` 为目标分支的 PR。
 
 ### 6.3 冲突处理
 
@@ -662,10 +666,9 @@ pip install loongsuite-otel-util-genai
 
 ### 发布问题
 
-**问题**: PyPI 发布 403 Forbidden
-```bash
-# 解决: 检查 OIDC trusted publishing 配置或 API token
-```
+**问题**: PyPI 发布返回 403 Forbidden
+
+生产 PyPI 请检查 Trusted Publishing 配置。Test PyPI 请检查 `TEST_PYPI_TOKEN`。
 
 **问题**: 版本号已存在
 ```bash

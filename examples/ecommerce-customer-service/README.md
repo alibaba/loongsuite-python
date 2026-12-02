@@ -1,5 +1,7 @@
 # Text-only e-commerce customer service
 
+**English** | [简体中文](README.zh-CN.md)
+
 This example shows a small **Chinese-language** LangGraph customer-service
 workflow with LoongSuite automatic instrumentation. It accepts text only:
 there is no image input, file upload, browser UI, or multimodal model.
@@ -78,14 +80,57 @@ loongsuite-instrument python app.py \
 
 Omit `--question` to start a simple interactive Chinese text loop.
 
-For a detailed scenario walkthrough and a ready-to-use training script, see
-[README.zh-CN.md](README.zh-CN.md#培训讲解指南).
-
 With LangChain and LangGraph instrumentation enabled, a specialist request is
 expected to include the router LLM, the selected Agent, ReAct Step, Tool/LLM
 children, and the final reviewer LLM. Only the chosen specialist branch runs.
 The outer graph nodes remain `presales_agent` and `aftersales_agent`, while the
 inner Agent spans use the Chinese display names above.
+
+## Training walkthrough
+
+### Scenario
+
+Think of this demo as the customer service desk for a fictional store. It
+routes questions about a potential purchase or an existing order to
+specialists with different tools. A final reviewer checks the draft against
+the tool results and keeps the tone consistent.
+
+### Five-step workflow
+
+| Step | Node | Purpose | What to look for in the trace |
+| --- | --- | --- | --- |
+| 1 | `intent_router` | Classify the question as pre-sales, after-sales, or unclear. | Router LLM call |
+| 2 | Conditional routing | Choose one specialist or ask for clarification when confidence is low. | LangGraph nodes and edges |
+| 3 | `presales_agent` / `aftersales_agent` | Run a specialist ReAct agent with its own tools. | Agent, ReAct Step, and LLM spans |
+| 4 | Fictional tools | Look up product and inventory facts or order and policy information. | Tool spans with arguments and results when content capture is enabled |
+| 5 | `response_review` | Review the draft against the tool evidence before responding. | Reviewer LLM call |
+
+The pre-sales agent uses `search_product_catalog`, `query_product_knowledge`,
+and `check_inventory`. The after-sales agent uses `lookup_order_history`,
+`query_after_sales_policy`, and `assess_issue`. Each agent has access only to
+its own tool set.
+
+### Live demo
+
+1. Run the pre-sales question above. Follow the branch from the router to
+   the product and inventory tools.
+2. Run the after-sales question above. Show the order lookup and the policy
+   or manual verification step.
+3. Ask `能帮帮我吗？` (Can you help me?). Show the clarification path for an
+   unclear request.
+
+In the trace, follow the router LLM, the selected agent, ReAct steps, tool
+and model calls, and the final review. Point out that the selected agent's
+tool evidence reaches the reviewer. Model or specialist errors return a
+limited Chinese fallback response.
+
+### Why this design
+
+- Separate prompts and tools give each specialist a clear responsibility.
+- The trace shows the routing decision, tool calls, and final review.
+- The final reviewer uses tool-backed facts to reduce unsupported claims.
+- Fictional data and a text-only, single-process workflow make the demo
+  independent of a real store.
 
 ## Test
 

@@ -1,5 +1,7 @@
 # 贡献代码到 loongsuite-python
 
+[English](CONTRIBUTING-loongsuite.md) | **简体中文**
+
 为了得到更快速的响应，强烈建议您进入 DingTalk SIG 进行讨论。
 
 LoongSuite Python SIG:
@@ -14,7 +16,7 @@ LoongSuite Python SIG:
     - [虚拟环境](#虚拟环境)
     - [故障排除](#故障排除)
     - [Benchmark 测试](#benchmark-测试)
-  - [PR](#PR)
+  - [PR](#pr)
     - [如何创建 PR](#如何创建-pr)
     - [如何接收评论](#如何接收评论)
     - [如何获得 PR Review](#如何获得-pr-review)
@@ -54,9 +56,9 @@ pip install tox-uv
 * `tox` 运行所有现有的 tox 命令，包括所有包在多个 Python 版本下的单元测试
 * `tox -e docs` 重新生成所有文档
 * `tox -e py312-test-instrumentation-aiopg` 在特定 Python 版本下运行 aiopg instrumentation 单元测试
-* `tox -c tox-loongsuite.ini -e py312-loongsuite-instrumentation-agentscope-1` 在特定 Python 版本下运行 instrumentation-loongsuite 模块下的 agentscope instrumentation 单元测试
+* `tox -c tox-loongsuite.ini -e py312-test-loongsuite-instrumentation-agentscope-oldest` 在特定 Python 版本下运行 instrumentation-loongsuite 模块下的 agentscope instrumentation 单元测试
 * `tox -e spellcheck` 对所有代码运行拼写检查
-* `tox -e lint-some-package` 对 `some-package` 运行 lint 检查
+* `tox -c tox-loongsuite.ini -l` 列出 LoongSuite 测试和 lint 环境
 * `tox -e generate-workflows` 如果 tox 环境已更新，运行创建新的 CI workflow
 * `tox -e ruff` 对整个代码库运行 ruff linter 和格式化检查
 * `tox -e precommit` 运行所有 `pre-commit` 操作
@@ -74,8 +76,8 @@ pre-commit install
 ```
 
 请查看
-[`tox.ini`](https://github.com/loongsuite/opentelemetry-python-contrib/blob/main/tox.ini)
-[`tox-loongsuite.ini`](https://github.com/loongsuite/opentelemetry-python-contrib/blob/main/tox-loongsuite.ini)
+[`tox.ini`](tox.ini)
+[`tox-loongsuite.ini`](tox-loongsuite.ini)
 以了解有关可用 tox 命令的更多详细信息。
 
 ### 虚拟环境
@@ -134,7 +136,7 @@ git clone https://github.com/alibaba/loongsuite-python.git
 cd loongsuite-python
 ```
 
-将您的 fork 添加为 origin：
+将您的 fork 添加为 `fork` 远程仓库：
 
 ```sh
 git remote add fork https://github.com/YOUR_GITHUB_USERNAME/loongsuite-python.git
@@ -171,7 +173,7 @@ git commit
 git push fork feature
 ```
 
-针对 `loongsuite-python` 仓库打开 PR。
+针对 `alibaba/loongsuite-python` 仓库打开 PR。使用 Conventional Commits 标题，有对应事项时附上链接。评审标准请参阅[代码评审规范](copilot-instructions.md)。
 
 ### 如何接收评论
 
@@ -193,8 +195,8 @@ git push fork feature
 
 当满足以下条件时，PR 被视为**准备合并**：
 
-* 它已收到来自 Maintainer 的批准。
-* 主要反馈已解决。
+* 它已获得 Maintainer 批准，并满足 GitHub 分支规则。
+* 主要反馈已解决，且 CI 已通过。
 * 它已开放 Review 至少一个工作日。这给人们合理的 Review 时间。
 * 微小更改（拼写错误、格式、文档等）不必等待一天。
 * 紧急修复可以例外，只要已积极沟通。
@@ -241,7 +243,7 @@ tox -e py312-test-instrumentation-aiopg
 
 ### 针对不同的 Core 仓库分支/提交进行测试
 
-某些 tox 目标通过 pip 从 [OpenTelemetry Python Core 仓库](https://github.com/open-telemetry/opentelemetry-python) 安装包。安装的包的版本在本地运行 tox 时默认为该仓库的 main 分支。可以通过在运行 tox 之前设置环境变量来安装标记有特定 git 提交哈希的包，如下例所示：
+某些 tox 目标通过 pip 从 [OpenTelemetry Python Core 仓库](https://github.com/open-telemetry/opentelemetry-python) 安装包。相关 tox 环境默认安装配置中固定的 Core 提交。可以通过在运行 tox 之前设置环境变量来安装标记有特定 git 提交哈希的包，如下例所示：
 
 ```sh
 CORE_REPO_SHA=c49ad57bfe35cfc69bfa863d74058ca9bec55fc3 tox
@@ -266,7 +268,7 @@ CORE_REPO_SHA=c49ad57bfe35cfc69bfa863d74058ca9bec55fc3 tox
 - 支持自动 instrumentation
   - [在此处](./instrumentation-loongsuite/)新增一个新的 instrumentation 包，命名必须以 loongsuite-instrumentation 开头
   - 添加入口点（例如 <https://github.com/alibaba/loongsuite-python/blob/2518a4ac07cb62ad6587dd8f6cbb5f8663a7e179/instrumentation/opentelemetry-instrumentation-requests/pyproject.toml#L44>）
-  - 添加新的 instrumentation 包后运行 `python scripts/generate_instrumentation_bootstrap.py`。
+  - 添加新的 instrumentation 包后运行 `tox -c tox-loongsuite.ini -e generate-loongsuite` 更新生成的目录和 bootstrap 注册表。
 - 在其他 instrumentation 中通用且可以抽象的功能[在此处](https://github.com/alibaba/loongsuite-python/tree/main/opentelemetry-instrumentation/src/opentelemetry/instrumentation)，如果需要修改其中的内容，建议优先提交 issue 或 draft PR，Maintainer 会协助你贡献到上游的 OpenTelemetry 社区。
 - HTTP instrumentation 的请求/响应 [hooks](https://github.com/alibaba/loongsuite-python/issues/408)
 - `suppress_instrumentation` 功能
@@ -295,7 +297,7 @@ CORE_REPO_SHA=c49ad57bfe35cfc69bfa863d74058ca9bec55fc3 tox
 - 导航到 **instrumentation 包目录：**
   - 通过修改 `[project.optional-dependencies]` 部分中的 `instruments` 或 `instruments-any` 条目来更新 **`pyproject.toml`** 文件，使用新的版本约束
   - 在 instrumentation **`package.py`** 文件中使用新的版本约束更新 `_instruments` 或 `_instruments_any` 变量
-- 在**项目目录的根目录**，运行 `tox -e generate` 以重新生成必要的文件
+- 在**项目目录的根目录**，上游 instrumentation 使用 `tox -e generate`，LoongSuite instrumentation 使用 `tox -c tox-loongsuite.ini -e generate-loongsuite`
 
 请注意，`instruments-any` 是一个可选字段，可以代替或补充 `instruments` 使用。虽然 `instruments` 是依赖项列表，_所有_ 这些依赖项都是 instrumentation 所期望的，但 `instruments-any` 是 _任何_ 但不是全部都是期望的列表。例如，以下条目需要 `util` 和 `common` 加上 `foo` 或 `bar` 中的任何一个，以便进行 instrumentation：
 ```
@@ -325,7 +327,7 @@ instruments-any = [
 
 ### 参与
 
-* Review PR：如果您希望在新 PR 中标记为与这些 instrumentation 相关的审查者，请提交 PR 以将您的 GitHub 用户名添加到 [component_owners.yml](https://github.com/open-telemetry/opentelemetry-python-contrib/blob/main/.github/component_owners.yml) 中相应的 instrumentation 文件夹下。
+* Review PR：如果您希望在新 PR 中标记为与这些 instrumentation 相关的审查者，请提交 PR 以将您的 GitHub 用户名添加到 [component_owners.yml](.github/component_owners.yml) 中相应的 instrumentation 文件夹下。
 
 * Approve PR：任意来源的 approve 都是允许的，您可以通过 approve 来推动 PR 的合并进程，但在合并事实达成之前，仍需 Maintainer 之一进行 approve。
 
