@@ -14,6 +14,8 @@
 
 """Tests for Tool span creation and attributes."""
 
+import json
+
 import pytest
 from langchain_core.tools import tool
 
@@ -25,6 +27,7 @@ from opentelemetry.semconv._incubating.attributes import (
     gen_ai_attributes as GenAIAttributes,
 )
 from opentelemetry.trace import StatusCode
+from opentelemetry.util.genai.content import get_content_length_limit
 
 
 @tool
@@ -84,6 +87,42 @@ class TestToolSpanCreation:
             s for s in spans if s.status.status_code == StatusCode.ERROR
         ]
         assert len(error_spans) >= 1
+
+
+@pytest.mark.parametrize("limit", [None, "", "4096", "8192", "unlimited"])
+def test_tool_result_limit(
+    instrument, span_exporter, monkeypatch, request, limit
+):
+    name = "OTEL_INSTRUMENTATION_GENAI_MESSAGE_CONTENT_MAX_LENGTH"
+    if limit is None:
+        monkeypatch.delenv(name, raising=False)
+    else:
+        monkeypatch.setenv(name, limit)
+    get_content_length_limit.cache_clear()
+    request.addfinalizer(get_content_length_limit.cache_clear)
+    value = {"items": ["x" * 5000]}
+
+    @tool
+    def lookup(encoded: bool):
+        """Return the same result as a dictionary or JSON string."""
+        return json.dumps(value) if encoded else value
+
+    for encoded in (False, True):
+        result = lookup.invoke({"encoded": encoded})
+        assert result == (json.dumps(value) if encoded else value)
+        attrs = _find_tool_spans(span_exporter)[-1].attributes
+        if not limit and not encoded:
+            assert (
+                attrs[GEN_AI_TOOL_CALL_RESULT]
+                == json.dumps(value)[:4096] + "...[truncated]"
+            )
+        elif limit == "4096":
+            assert GEN_AI_TOOL_CALL_RESULT not in attrs
+            assert (
+                attrs["loongsuite.tool.call.result.limit_action"] == "omitted"
+            )
+        else:
+            assert json.loads(attrs[GEN_AI_TOOL_CALL_RESULT]) == value
 
 
 class TestToolInputOutputContent:

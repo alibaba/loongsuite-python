@@ -19,8 +19,14 @@ from opentelemetry.instrumentation.dify.env_utils import (
     is_capture_content_enabled,
 )
 from opentelemetry.instrumentation.dify.semconv import (
+    GEN_AI_INPUT_MESSAGES,
+    GEN_AI_OUTPUT_MESSAGES,
     INPUT_VALUE,
     OUTPUT_VALUE,
+)
+from opentelemetry.util.genai.content import (
+    content_attributes,
+    get_content_length_limit,
 )
 
 content_key = [
@@ -48,21 +54,25 @@ max_content_length = 4 * 1024
 
 
 def set_dict_value(attr: dict, key: str, value: str) -> None:
-    if is_capture_content_enabled():
-        attr[key] = value
-    elif not is_content_key(key):
-        attr[key] = value
+    if not is_capture_content_enabled():
+        attr[key] = to_size(value) if is_content_key(key) else value
+    elif key in (
+        INPUT_VALUE,
+        OUTPUT_VALUE,
+        GEN_AI_INPUT_MESSAGES,
+        GEN_AI_OUTPUT_MESSAGES,
+        "tool.parameters",
+    ):
+        attr.update(content_attributes(key, value))
     else:
-        attr[key] = to_size(value)
+        attr[key] = value
 
 
 def set_span_value(span: trace_api.Span, key: str, value: str) -> None:
-    if is_capture_content_enabled():
-        span.set_attribute(key, value)
-    elif not is_content_key(key):
-        span.set_attribute(key, value)
-    else:
-        span.set_attribute(key, to_size(value))
+    attributes = {}
+    set_dict_value(attributes, key, value)
+    for name, item in attributes.items():
+        span.set_attribute(name, item)
 
 
 def is_content_key(key: str) -> bool:
@@ -73,7 +83,11 @@ def is_content_key(key: str) -> bool:
 
 def process_content(content: str | None) -> str:
     if is_capture_content_enabled():
-        if content is not None and len(content) > max_content_length:
+        if (
+            get_content_length_limit() is None
+            and content is not None
+            and len(content) > max_content_length
+        ):
             content = content[:max_content_length] + "..."
         return content
     elif content is None:

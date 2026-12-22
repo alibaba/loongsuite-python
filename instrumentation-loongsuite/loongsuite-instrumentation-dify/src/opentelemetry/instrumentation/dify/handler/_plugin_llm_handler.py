@@ -24,12 +24,16 @@ from opentelemetry.instrumentation.dify.capture_content import (
     process_content,
     set_dict_value,
 )
+from opentelemetry.instrumentation.dify.env_utils import (
+    is_capture_content_enabled,
+)
 from opentelemetry.instrumentation.dify.semconv import (
     GEN_AI_INPUT_MESSAGES,
     GEN_AI_OUTPUT_MESSAGES,
     SpanKindValues,
 )
 from opentelemetry.trace.status import Status, StatusCode
+from opentelemetry.util.genai.content import get_content_length_limit
 
 logger = getLogger(__name__)
 
@@ -53,7 +57,6 @@ class PluginLLMHandler(LLMBaseWrapper):
                 "gen_ai.model_name": kwargs.get("model"),
                 "gen_ai.request.model": kwargs.get("model"),
                 "gen_ai.request.is_stream": kwargs.get("stream", True),
-                "input.value": str(kwargs.get("prompt_messages", [])),
                 "component.name": "dify",
             }
             set_dict_value(
@@ -93,8 +96,10 @@ class PluginLLMHandler(LLMBaseWrapper):
                 )
 
             # 处理 prompt messages
-            attributes[GEN_AI_INPUT_MESSAGES] = self._get_input_messages(
-                kwargs
+            set_dict_value(
+                attributes,
+                GEN_AI_INPUT_MESSAGES,
+                self._get_input_messages(kwargs),
             )
 
             return attributes, kwargs.get("model")
@@ -147,7 +152,11 @@ class PluginLLMHandler(LLMBaseWrapper):
     ) -> Tuple[str, int]:
         """从 chunk 中提取 content 并添加到已有内容中"""
         # 如果已经超过最大长度,直接返回
-        if last_content_len >= self.MAX_CONTENT_LEN:
+        legacy = (
+            get_content_length_limit() is None
+            or not is_capture_content_enabled()
+        )
+        if legacy and last_content_len >= self.MAX_CONTENT_LEN:
             return content, last_content_len
 
         try:
@@ -161,7 +170,8 @@ class PluginLLMHandler(LLMBaseWrapper):
                         chunk_len = len(chunk_content)
                         # 检查添加新内容后是否超过长度限制
                         if (
-                            last_content_len + chunk_len
+                            not legacy
+                            or last_content_len + chunk_len
                             <= self.MAX_CONTENT_LEN
                         ):
                             content = f"{content}{chunk_content}"
@@ -260,7 +270,11 @@ class PluginLLMHandler(LLMBaseWrapper):
                         )
                         attributes["gen_ai.usage.total_tokens"] = total_tokens
 
-            attributes[GEN_AI_OUTPUT_MESSAGES] = json.dumps([output_message])
+            set_dict_value(
+                attributes,
+                GEN_AI_OUTPUT_MESSAGES,
+                json.dumps([output_message]),
+            )
             return attributes, input_tokens, output_tokens
         except Exception:
             return {}, 0, 0

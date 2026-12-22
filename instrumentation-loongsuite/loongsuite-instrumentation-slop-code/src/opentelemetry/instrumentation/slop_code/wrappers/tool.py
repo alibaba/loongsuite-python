@@ -3,26 +3,25 @@
 
 """TOOL span wrapper for MiniSWEAgent.execute_action."""
 
-import json
 import logging
 from uuid import uuid4
 
 from opentelemetry import trace as trace_api
 from opentelemetry.instrumentation.slop_code.utils import (
     SYSTEM_NAME,
-    truncate_text,
+    json_dumps_attr,
 )
 from opentelemetry.semconv._incubating.attributes import gen_ai_attributes
 from opentelemetry.trace import SpanKind, Status, StatusCode
+from opentelemetry.util.genai.content import (
+    limit_content_attributes,
+    set_content_attribute,
+)
 from opentelemetry.util.genai.extended_semconv import (
     gen_ai_extended_attributes,
 )
 
 logger = logging.getLogger(__name__)
-
-
-def _json_attr(value) -> str:
-    return truncate_text(json.dumps(value, ensure_ascii=False, default=str))
 
 
 class _ToolExecuteActionWrapper:
@@ -45,25 +44,28 @@ class _ToolExecuteActionWrapper:
             "gen_ai.tool.name": "bash",
             "gen_ai.tool.type": "function",
             "gen_ai.tool.description": "Execute a shell command in the benchmark environment",
-            "gen_ai.tool.call.arguments": _json_attr({"command": command}),
+            "gen_ai.tool.call.arguments": json_dumps_attr(
+                {"command": command}
+            ),
         }
         with self._tracer.start_as_current_span(
             name="execute_tool bash",
             kind=SpanKind.INTERNAL,
-            attributes=attrs,
+            attributes=limit_content_attributes(attrs),
         ) as span:
             try:
                 result = wrapped(*args, **kwargs)
-                span.set_attribute(
-                    "gen_ai.tool.call.result", _json_attr(result)
+                set_content_attribute(
+                    span, "gen_ai.tool.call.result", json_dumps_attr(result)
                 )
                 span.set_status(Status(StatusCode.OK))
                 return result
             except Exception as exc:
                 span.record_exception(exc)
-                span.set_attribute(
+                set_content_attribute(
+                    span,
                     "gen_ai.tool.call.result",
-                    _json_attr(
+                    json_dumps_attr(
                         {"error": str(exc), "error.type": type(exc).__name__}
                     ),
                 )

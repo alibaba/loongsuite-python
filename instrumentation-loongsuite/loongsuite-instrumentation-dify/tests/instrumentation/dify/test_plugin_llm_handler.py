@@ -13,8 +13,9 @@
 # limitations under the License.
 
 import json
+import os
 import unittest
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 from opentelemetry.instrumentation.dify.handler._plugin_llm_handler import (
     PluginEmbeddingHandler,
@@ -22,6 +23,7 @@ from opentelemetry.instrumentation.dify.handler._plugin_llm_handler import (
     PluginRerankHandler,
 )
 from opentelemetry.instrumentation.dify.semconv import GEN_AI_OUTPUT_MESSAGES
+from opentelemetry.util.genai.content import get_content_length_limit
 
 
 class TestPluginLLMHandler(unittest.TestCase):
@@ -120,6 +122,29 @@ class TestPluginLLMHandler(unittest.TestCase):
         self.assertEqual(messages[1]["role"], "tool")
         self.assertEqual(messages[1]["parts"][0]["type"], "tool_call_response")
         self.assertEqual(messages[1]["parts"][0]["id"], "tool_123")
+
+    @patch.dict(
+        os.environ,
+        OTEL_INSTRUMENTATION_GENAI_MESSAGE_CONTENT_MAX_LENGTH="unlimited",
+    )
+    def test_unlimited_tool_history_and_stream(self):
+        get_content_length_limit.cache_clear()
+        self.addCleanup(get_content_length_limit.cache_clear)
+        message = MagicMock()
+        message.role.value = "tool"
+        message.tool_call_id = "id"
+        message.content = "x" * 5000
+        attrs, _ = self.handler.extract_input_attributes(
+            {"prompt_messages": [message]}
+        )
+        history = json.loads(attrs["gen_ai.input.messages"])
+        self.assertEqual(history[0]["parts"][0]["result"], message.content)
+
+        chunk = MagicMock()
+        chunk.delta.message.content = "y" * 51000
+        content, size = self.handler.append_chunk_content(chunk, "", 0)
+        self.assertEqual(content, chunk.delta.message.content)
+        self.assertEqual(size, len(content))
 
     def test_append_chunk_content_within_limit(self):
         """测试 append_chunk_content 方法，在长度限制内"""

@@ -94,6 +94,7 @@ from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
     InMemorySpanExporter,
 )
+from opentelemetry.util.genai.content import get_content_length_limit
 
 # ---------------------------------------------------------------------------
 # Private fixture: independent tracer + exporter for direct wrapper tests.
@@ -2717,6 +2718,35 @@ class TestRunTaskContentCapture:
 class TestHandleCommandContentCapture:
     """Tests HandleCommandWrapper with OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT
     enabled to cover tool_call_arguments and tool_call_result attribute lines."""
+
+    def test_tool_content_limit(self, _otel, monkeypatch, request):
+        tracer, exporter = _otel
+        monkeypatch.setattr(
+            _wrappers_module,
+            "OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT",
+            True,
+        )
+        monkeypatch.setenv(
+            "OTEL_INSTRUMENTATION_GENAI_MESSAGE_CONTENT_MAX_LENGTH", "8"
+        )
+        get_content_length_limit.cache_clear()
+        request.addfinalizer(get_content_length_limit.cache_clear)
+        command = types.SimpleNamespace(
+            command="edit", args={"code": "x" * 5000}
+        )
+        result = {"success": True, "message": "y" * 5000}
+        wrapped = HandleCommandWrapper(tracer)
+        assert (
+            wrapped(lambda *_: result, CommandHandlers(), (command,), {})
+            is result
+        )
+        attrs = exporter.get_finished_spans()[0].attributes
+        assert "gen_ai.tool.call.arguments" not in attrs
+        assert (
+            attrs["loongsuite.tool.call.arguments.limit_action"] == "omitted"
+        )
+        assert attrs["gen_ai.tool.call.result"] == "y" * 8
+        assert attrs["loongsuite.tool.call.result.original_length"] == 5000
 
     def test_tool_args_captured(self, _otel):
         tracer, exporter = _otel

@@ -29,6 +29,7 @@ from typing import Any, Dict, List, Optional
 
 from opentelemetry.semconv._incubating.attributes import gen_ai_attributes
 from opentelemetry.trace import Span
+from opentelemetry.util.genai.content import set_content_attribute
 from opentelemetry.util.genai.types import (
     ContentCapturingMode,
     InputMessage,
@@ -71,21 +72,24 @@ class GenAIHookHelper:
 
             if should_capture_span:
                 if inputs:
-                    span.set_attribute(
+                    set_content_attribute(
+                        span,
                         gen_ai_attributes.GEN_AI_INPUT_MESSAGES,
                         gen_ai_json_dumps(
                             [dataclasses.asdict(i) for i in inputs]
                         ),
                     )
                 if outputs:
-                    span.set_attribute(
+                    set_content_attribute(
+                        span,
                         gen_ai_attributes.GEN_AI_OUTPUT_MESSAGES,
                         gen_ai_json_dumps(
                             [dataclasses.asdict(o) for o in outputs]
                         ),
                     )
                 if system_instructions:
-                    span.set_attribute(
+                    set_content_attribute(
+                        span,
                         gen_ai_attributes.GEN_AI_SYSTEM_INSTRUCTIONS,
                         gen_ai_json_dumps(
                             [

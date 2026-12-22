@@ -3,18 +3,19 @@
 
 """ENTRY span wrappers for slop-code benchmark runs."""
 
-import json
 import logging
 
 from opentelemetry import trace as trace_api
 from opentelemetry.instrumentation.slop_code.utils import (
     SYSTEM_NAME,
     genai_messages,
+    json_dumps_attr,
     safe_get,
     set_optional_attr,
 )
 from opentelemetry.semconv._incubating.attributes import gen_ai_attributes
 from opentelemetry.trace import SpanKind, Status, StatusCode
+from opentelemetry.util.genai.content import limit_content_attributes
 from opentelemetry.util.genai.extended_semconv import (
     gen_ai_extended_attributes,
 )
@@ -56,7 +57,7 @@ class _EntryWrapper:
         with self._tracer.start_as_current_span(
             name="enter_ai_application_system",
             kind=SpanKind.INTERNAL,
-            attributes=attrs,
+            attributes=limit_content_attributes(attrs),
         ) as span:
             try:
                 result = wrapped(*args, **kwargs)
@@ -105,7 +106,7 @@ class _RunnerEntryWrapper:
         with self._tracer.start_as_current_span(
             name="enter_ai_application_system",
             kind=SpanKind.INTERNAL,
-            attributes=attrs,
+            attributes=limit_content_attributes(attrs),
         ) as span:
             try:
                 result = wrapped(*args, **kwargs)
@@ -113,9 +114,7 @@ class _RunnerEntryWrapper:
                     set_optional_attr(
                         span,
                         "output.value",
-                        json.dumps(result, ensure_ascii=False, default=str)[
-                            :1024
-                        ],
+                        json_dumps_attr(result),
                     )
                 span.set_status(Status(StatusCode.OK))
                 return result

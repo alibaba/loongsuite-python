@@ -71,6 +71,11 @@ from dataclasses import asdict
 from typing import List, Optional
 
 from opentelemetry.trace import StatusCode, set_span_in_context
+from opentelemetry.util.genai.content import (
+    get_content_length_limit,
+    limit_content_attributes,
+    set_content_attribute,
+)
 from opentelemetry.util.genai.extended_handler import ExtendedTelemetryHandler
 from opentelemetry.util.genai.extended_types import (
     EntryInvocation,
@@ -126,7 +131,7 @@ def _close_active_step(handler: ExtendedTelemetryHandler) -> None:
 
 
 def _truncate(text: str, max_chars: int) -> str:
-    if len(text) <= max_chars:
+    if get_content_length_limit() is not None or len(text) <= max_chars:
         return text
     return text[:max_chars] + "...(truncated)"
 
@@ -204,7 +209,7 @@ def _get_message_attributes(input_messages, output_messages) -> dict:
             )
     except Exception as e:  # noqa: BLE001
         logger.debug("Failed to serialize message attrs: %s", e)
-    return attributes
+    return limit_content_attributes(attributes)
 
 
 def _set_message_attributes(invocation) -> None:
@@ -412,7 +417,7 @@ class WildToolAgentWrapper:
             input_messages=_tasks_to_input_messages(test_entry),
             conversation_id=test_entry.get("id"),
             request_model=getattr(instance, "model_name", None),
-            attributes=attributes,
+            attributes=limit_content_attributes(attributes),
         )
         self._handler.start_invoke_agent(invocation)
         _set_message_attributes(invocation)
@@ -495,7 +500,8 @@ class WildToolChainWrapper:
             chain_attributes["input.value"] = input_value
 
         with tracer.start_as_current_span(
-            name=span_name, attributes=chain_attributes
+            name=span_name,
+            attributes=limit_content_attributes(chain_attributes),
         ) as span:
             try:
                 result = wrapped(*args, **kwargs)
@@ -518,7 +524,8 @@ class WildToolChainWrapper:
 
                     # M1: ``output.value`` summarising chain outcome.
                     try:
-                        span.set_attribute(
+                        set_content_attribute(
+                            span,
                             "output.value",
                             json.dumps(
                                 {
@@ -772,12 +779,16 @@ class WildToolChainWrapper:
                 tool_span = invocation.span
                 if tool_span is not None and tool_span.is_recording():
                     try:
-                        tool_span.set_attribute(
-                            "gen_ai.tool.call.arguments", tool_args_str
+                        set_content_attribute(
+                            tool_span,
+                            "gen_ai.tool.call.arguments",
+                            tool_args_str,
                         )
                         if observation_str is not None:
-                            tool_span.set_attribute(
-                                "gen_ai.tool.call.result", observation_str
+                            set_content_attribute(
+                                tool_span,
+                                "gen_ai.tool.call.result",
+                                observation_str,
                             )
                         if description:
                             tool_span.set_attribute(

@@ -21,12 +21,14 @@ the real framework methods.
 
 from __future__ import annotations
 
+import json
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
 
 from opentelemetry.instrumentation.vita import VitaInstrumentor
+from opentelemetry.util.genai.content import get_content_length_limit
 
 FAKE_MODELS_CONFIG = {
     "qwen-max": {
@@ -288,6 +290,29 @@ class TestLLMSpan:
 
 
 class TestToolSpan:
+    def test_unlimited_tool_content(
+        self, instrument, span_exporter, monkeypatch, request
+    ):
+        from vita.data_model.message import ToolCall
+        from vita.environment.environment import Environment
+
+        monkeypatch.setenv(
+            "OTEL_INSTRUMENTATION_GENAI_MESSAGE_CONTENT_MAX_LENGTH",
+            "unlimited",
+        )
+        get_content_length_limit.cache_clear()
+        request.addfinalizer(get_content_length_limit.cache_clear)
+        env = Environment(domain_name="delivery", tools=FakeTools())
+        args = {"order_id": "x" * 9000}
+        result = env.get_response(
+            ToolCall(id="tc_42", name="get_order", arguments=args)
+        )
+        attrs = _span_attrs(
+            span_exporter.get_finished_spans(), "execute_tool get_order"
+        )
+        assert json.loads(attrs["gen_ai.tool.call.arguments"]) == args
+        assert attrs["gen_ai.tool.call.result"] == result.content
+
     def test_tool_span_created(self, instrument, span_exporter):
         from vita.data_model.message import ToolCall
         from vita.environment.environment import Environment

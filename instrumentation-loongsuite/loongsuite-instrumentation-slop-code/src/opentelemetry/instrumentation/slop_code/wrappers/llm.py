@@ -25,6 +25,10 @@ from opentelemetry.instrumentation.slop_code.utils import (
 )
 from opentelemetry.semconv._incubating.attributes import gen_ai_attributes
 from opentelemetry.trace import SpanKind, Status, StatusCode
+from opentelemetry.util.genai.content import (
+    limit_content_attributes,
+    set_content_attribute,
+)
 from opentelemetry.util.genai.extended_semconv import (
     gen_ai_extended_attributes,
 )
@@ -95,7 +99,7 @@ class _RubricGradeWrapper:
         with self._tracer.start_as_current_span(
             name=span_name,
             kind=SpanKind.CLIENT,
-            attributes=attrs,
+            attributes=limit_content_attributes(attrs),
         ) as span:
             try:
                 result = await wrapped(*args, **kwargs)
@@ -110,7 +114,8 @@ class _RubricGradeWrapper:
                             span, "gen_ai.response.id", response_id
                         )
                         if response_data.get("choices") is not None:
-                            span.set_attribute(
+                            set_content_attribute(
+                                span,
                                 "gen_ai.output.messages",
                                 json_dumps_attr(response_data.get("choices")),
                             )

@@ -71,6 +71,10 @@ from opentelemetry.instrumentation.bfclv4.utils import (
     to_text_output,
     truncate_text,
 )
+from opentelemetry.util.genai.content import (
+    get_content_length_limit,
+    set_content_attribute,
+)
 from opentelemetry.util.genai.extended_handler import (
     get_extended_telemetry_handler,
 )
@@ -162,17 +166,20 @@ def _json_attr(value: Any) -> str:
         return _safe_str(value)
 
 
+def _message_text(value: Any) -> str:
+    text = _safe_str(value)
+    return truncate_text(text) if get_content_length_limit() is None else text
+
+
 def _message_dict(role: str, content: Any) -> dict:
     return {
         "role": role,
-        "parts": [
-            {"type": "text", "content": truncate_text(_safe_str(content))}
-        ],
+        "parts": [{"type": "text", "content": _message_text(content)}],
     }
 
 
 def _system_instruction_dict(content: Any) -> dict:
-    return {"type": "text", "content": truncate_text(_safe_str(content))}
+    return {"type": "text", "content": _message_text(content)}
 
 
 class _BFCLCapturedError(RuntimeError):
@@ -241,9 +248,9 @@ def _normalise_message_dict(item: Any, *, default_role: str) -> Optional[dict]:
             content = extras if extras else None
         if content in (None, "", [], {}):
             return None
-        text = truncate_text(_safe_str(content))
+        text = _message_text(content)
         return {"role": role, "parts": [{"type": "text", "content": text}]}
-    text = truncate_text(_safe_str(item))
+    text = _message_text(item)
     return {"role": default_role, "parts": [{"type": "text", "content": text}]}
 
 
@@ -321,9 +328,7 @@ def _test_entry_to_messages(test_entry: Any):
     ):
         value = test_entry.get(key)
         if value not in (None, "", [], {}):
-            system_instructions.append(
-                Text(content=truncate_text(_safe_str(value)))
-            )
+            system_instructions.append(Text(content=_message_text(value)))
 
     _append_question_messages(
         test_entry.get("question"),
@@ -352,7 +357,7 @@ def _append_question_messages(
             }
         if content in (None, "", [], {}):
             return
-        text = truncate_text(_safe_str(content))
+        text = _message_text(content)
         if role == "system":
             system_instructions.append(Text(content=text))
         else:
@@ -364,7 +369,7 @@ def _append_question_messages(
             _append_question_messages(item, inputs, system_instructions)
         return
 
-    inputs.extend(to_text_input("user", truncate_text(_safe_str(value))))
+    inputs.extend(to_text_input("user", _message_text(value)))
 
 
 def _test_entry_to_tool_definitions(test_entry: Any) -> list:
@@ -548,7 +553,7 @@ def _set_json_span_attr(span: Any, key: str, value: Any) -> None:
         return
     try:
         if span.is_recording():
-            span.set_attribute(key, _json_attr(value))
+            set_content_attribute(span, key, _json_attr(value))
     except Exception:  # noqa: BLE001
         logger.debug("bfclv4: failed to set json attr %s", key, exc_info=True)
 
@@ -579,12 +584,14 @@ def _set_tool_call_span_attrs(
         if tool_type:
             span.set_attribute(GEN_AI_TOOL_TYPE_ATTR, tool_type)
         if arguments is not None:
-            span.set_attribute(
+            set_content_attribute(
+                span,
                 GEN_AI_TOOL_CALL_ARGUMENTS_ATTR,
                 _span_attr_value(arguments),
             )
         if result is not None:
-            span.set_attribute(
+            set_content_attribute(
+                span,
                 GEN_AI_TOOL_CALL_RESULT_ATTR,
                 _span_attr_value(result),
             )
@@ -922,7 +929,7 @@ class BaseHandlerInferenceWrapper:
                     )
                 if functions is not None:
                     system_inputs = to_text_input(
-                        "system", truncate_text(_safe_str(functions))
+                        "system", _message_text(functions)
                     )
                     inv.system_instruction = (
                         system_inputs[0].parts if system_inputs else []
@@ -1050,7 +1057,7 @@ def _result_to_output_messages(result: Any):
     content = _extract_result_content(payload)
     if content in (None, "", [], {}):
         return []
-    return to_text_output("assistant", truncate_text(_safe_str(content)))
+    return to_text_output("assistant", _message_text(content))
 
 
 def _extract_result_content(result: Any) -> Any:

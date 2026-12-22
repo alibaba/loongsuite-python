@@ -72,6 +72,11 @@ from opentelemetry.trace import (
     Tracer,
     set_span_in_context,
 )
+from opentelemetry.util.genai.content import (
+    get_content_length_limit,
+    limit_content_attributes,
+    set_content_attribute,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -99,10 +104,16 @@ def _text_value(value: Any) -> str:
         return str(value)
 
 
+def _content(value: Any) -> str:
+    if get_content_length_limit() is None:
+        return truncate(value)
+    return _text_value(value)
+
+
 def _span_message(role: str, content: Any) -> dict[str, Any]:
     return {
         "role": role or "user",
-        "parts": [{"type": "text", "content": truncate(_text_value(content))}],
+        "parts": [{"type": "text", "content": _content(_text_value(content))}],
     }
 
 
@@ -161,7 +172,7 @@ def _agent_content_attributes(instance: Any) -> dict[str, Any]:
             output_messages.append(_span_message("assistant", content))
         elif role == "system":
             system_instructions.append(
-                {"type": "text", "content": truncate(_text_value(content))}
+                {"type": "text", "content": _content(_text_value(content))}
             )
         else:
             input_messages.append(_span_message(role, content))
@@ -174,7 +185,7 @@ def _agent_content_attributes(instance: Any) -> dict[str, Any]:
             system_instructions.append(
                 {
                     "type": "text",
-                    "content": truncate(_text_value(first.get("content"))),
+                    "content": _content(_text_value(first.get("content"))),
                 }
             )
 
@@ -193,12 +204,7 @@ def _agent_content_attributes(instance: Any) -> dict[str, Any]:
         output_payload, ensure_ascii=False, default=str
     )
     if output_payload:
-        try:
-            attrs["output.value"] = truncate(
-                _text_value(output_payload[-1]["parts"][0].get("content", ""))
-            )
-        except Exception:  # noqa: BLE001
-            pass
+        attrs["output.value"] = output_payload[-1]["parts"][0]["content"]
 
     if input_messages:
         attrs["gen_ai.input.messages"] = json.dumps(
@@ -212,7 +218,7 @@ def _agent_content_attributes(instance: Any) -> dict[str, Any]:
         attrs["gen_ai.tool.definitions"] = json.dumps(
             tool_definitions, ensure_ascii=False, default=str
         )
-    return attrs
+    return limit_content_attributes(attrs)
 
 
 def _publish_agent_content_attributes(instance: Any, *spans: Span) -> None:
@@ -229,19 +235,19 @@ def _publish_agent_content_attributes(instance: Any, *spans: Span) -> None:
 
 def _task_json_value(value: Any) -> str:
     try:
-        return truncate(json.dumps(value, ensure_ascii=False, default=str))
+        return _content(json.dumps(value, ensure_ascii=False, default=str))
     except Exception:  # noqa: BLE001
-        return truncate(str(value))
+        return _content(str(value))
 
 
 def _set_task_input(span: Span, value: Any) -> None:
     span.set_attribute("input.mime_type", "application/json")
-    span.set_attribute("input.value", _task_json_value(value))
+    set_content_attribute(span, "input.value", _task_json_value(value))
 
 
 def _set_task_output(span: Span, value: Any) -> None:
     span.set_attribute("output.mime_type", "application/json")
-    span.set_attribute("output.value", _task_json_value(value))
+    set_content_attribute(span, "output.value", _task_json_value(value))
 
 
 # ---------------------------------------------------------------------------
@@ -693,9 +699,10 @@ class HandleCommandWrapper:
                 and cmd_args is not None
             ):
                 try:
-                    span.set_attribute(
+                    set_content_attribute(
+                        span,
                         GenAI.GEN_AI_TOOL_CALL_ARGUMENTS,
-                        truncate(json.dumps(cmd_args, default=str)),
+                        _content(json.dumps(cmd_args, default=str)),
                     )
                 except Exception:  # noqa: BLE001
                     pass
@@ -716,9 +723,10 @@ class HandleCommandWrapper:
                 if OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT:
                     msg = result.get("message")
                     if msg:
-                        span.set_attribute(
+                        set_content_attribute(
+                            span,
                             GenAI.GEN_AI_TOOL_CALL_RESULT,
-                            truncate(msg),
+                            _content(msg),
                         )
 
                 # Best-effort snapshot detection (only present for ``edit``).
@@ -1323,8 +1331,10 @@ class TogetherModelQueryWrapper:
                     if OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT:
                         msg = result.get("message")
                         if msg:
-                            span.set_attribute(
-                                GenAI.GEN_AI_OUTPUT_MESSAGES, truncate(msg)
+                            set_content_attribute(
+                                span,
+                                GenAI.GEN_AI_OUTPUT_MESSAGES,
+                                _content(msg),
                             )
                 return result
             finally:

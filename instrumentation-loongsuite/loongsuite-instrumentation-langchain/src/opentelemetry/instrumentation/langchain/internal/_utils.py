@@ -18,6 +18,7 @@ import json
 import logging
 from typing import Any
 
+from opentelemetry.util.genai.content import get_content_length_limit
 from opentelemetry.util.genai.extended_types import RetrievalDocument
 from opentelemetry.util.genai.types import (
     FunctionToolDefinition,
@@ -494,6 +495,6 @@ def _safe_json(obj: Any, max_len: int = 4096) -> str:
             "Failed to JSON serialize object, using str()", exc_info=True
         )
         s = str(obj)
-    if len(s) > max_len:
+    if get_content_length_limit() is None and len(s) > max_len:
         s = s[:max_len] + "...[truncated]"
     return s

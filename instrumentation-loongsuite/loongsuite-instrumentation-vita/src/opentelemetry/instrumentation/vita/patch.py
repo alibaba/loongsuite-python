@@ -32,6 +32,7 @@ from contextvars import ContextVar
 from typing import Optional
 
 from opentelemetry.trace import SpanKind, Status, StatusCode
+from opentelemetry.util.genai.content import set_content_attribute
 from opentelemetry.util.genai.extended_handler import ExtendedTelemetryHandler
 from opentelemetry.util.genai.extended_semconv import (
     gen_ai_extended_attributes,
@@ -51,7 +52,7 @@ from opentelemetry.util.genai.types import (
 )
 
 from .utils import (
-    _MAX_CONTENT_LEN,
+    _content,
     _convert_vita_assistant_to_output,
     _convert_vita_messages_to_input,
     _get_tool_definitions,
@@ -105,9 +106,7 @@ def wrap_run_task(
         invocation.input_messages = [
             InputMessage(
                 role="user",
-                parts=[
-                    Text(content=str(task.instructions)[:_MAX_CONTENT_LEN])
-                ],
+                parts=[Text(content=_content(task.instructions))],
             )
         ]
 
@@ -157,7 +156,7 @@ def wrap_orchestrator_run(
 
     input_text = ""
     if task and hasattr(task, "instructions") and task.instructions:
-        input_text = str(task.instructions)[:_MAX_CONTENT_LEN]
+        input_text = _content(task.instructions)
 
     tracer = handler._tracer
 
@@ -176,7 +175,7 @@ def wrap_orchestrator_run(
         },
     ) as span:
         if input_text:
-            span.set_attribute("input.value", input_text)
+            set_content_attribute(span, "input.value", input_text)
 
         try:
             result = wrapped(*args, **kwargs)
@@ -189,8 +188,8 @@ def wrap_orchestrator_run(
                 and hasattr(result, "termination_reason")
                 and result.termination_reason
             ):
-                span.set_attribute(
-                    "output.value", str(result.termination_reason)
+                set_content_attribute(
+                    span, "output.value", str(result.termination_reason)
                 )
 
             span.set_status(Status(StatusCode.OK))
@@ -318,7 +317,7 @@ def wrap_generate_next_message(
             and state.system_messages
         ):
             invocation.system_instruction = [
-                Text(content=str(sm.content)[:_MAX_CONTENT_LEN])
+                Text(content=_content(sm.content))
                 for sm in state.system_messages
                 if sm and getattr(sm, "content", None)
             ]
@@ -468,13 +467,11 @@ def wrap_get_response(
     # tool_call_arguments
     if message and hasattr(message, "arguments") and message.arguments:
         try:
-            invocation.tool_call_arguments = json.dumps(
-                message.arguments, ensure_ascii=False, default=str
-            )[:_MAX_CONTENT_LEN]
+            invocation.tool_call_arguments = _content(
+                json.dumps(message.arguments, ensure_ascii=False, default=str)
+            )
         except Exception:
-            invocation.tool_call_arguments = str(message.arguments)[
-                :_MAX_CONTENT_LEN
-            ]
+            invocation.tool_call_arguments = _content(str(message.arguments))
 
     handler.start_execute_tool(invocation)
 
@@ -483,9 +480,7 @@ def wrap_get_response(
 
         # tool_call_result
         if result and getattr(result, "content", None):
-            invocation.tool_call_result = str(result.content)[
-                :_MAX_CONTENT_LEN
-            ]
+            invocation.tool_call_result = _content(result.content)
 
         # Check if tool reported an error
         if result and getattr(result, "error", False):

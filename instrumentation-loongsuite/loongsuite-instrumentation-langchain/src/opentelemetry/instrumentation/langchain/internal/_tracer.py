@@ -31,7 +31,7 @@ Run type → handler mapping
 --------------------------
 * **LLM / chat_model** → ``handler.start_llm`` / ``stop_llm`` / ``fail_llm``
 * **Chain (Agent)**     → ``handler.start_invoke_agent`` / …
-* **Chain (generic)**   → direct span creation (no ``util-genai``)
+* **Chain (generic)**   → direct span creation
 * **Tool**              → ``handler.start_execute_tool`` / …
 * **Retriever**         → ``handler.start_retrieval`` / …
 """
@@ -87,6 +87,10 @@ from opentelemetry.trace import (
     get_tracer,
     set_span_in_context,
 )
+from opentelemetry.util.genai.content import (
+    get_content_length_limit,
+    set_content_attribute,
+)
 from opentelemetry.util.genai.extended_handler import ExtendedTelemetryHandler
 from opentelemetry.util.genai.extended_types import (
     ExecuteToolInvocation,
@@ -141,8 +145,8 @@ class _RunData:
     )
 
 
-def _should_capture_chain_content() -> bool:
-    """Check if chain input/output content should be recorded."""
+def _should_capture_span_content() -> bool:
+    """Check whether to serialize chain and tool content for spans."""
     try:
         if not is_experimental_mode():
             return False
@@ -537,9 +541,9 @@ class LoongsuiteTracer(BaseTracer):
 
         span.set_attribute(GEN_AI_OPERATION_NAME, "chain")
         span.set_attribute(GEN_AI_SPAN_KIND, "CHAIN")
-        if _should_capture_chain_content():
+        if span.is_recording() and _should_capture_span_content():
             inputs = getattr(run, "inputs", None) or {}
-            span.set_attribute(INPUT_VALUE, _safe_json(inputs))
+            set_content_attribute(span, INPUT_VALUE, _safe_json(inputs))
 
         # Attach chain span context so non-LangChain children nest correctly.
         current_context = (
@@ -647,9 +651,9 @@ class LoongsuiteTracer(BaseTracer):
         span = rd.span
         if span is None:
             return
-        if _should_capture_chain_content():
+        if span.is_recording() and _should_capture_span_content():
             outputs = getattr(run, "outputs", None) or {}
-            span.set_attribute(OUTPUT_VALUE, _safe_json(outputs))
+            set_content_attribute(span, OUTPUT_VALUE, _safe_json(outputs))
         span.end()
         _safe_detach(rd.context_token)
 
@@ -727,9 +731,13 @@ class LoongsuiteTracer(BaseTracer):
             if hasattr(output, "content"):
                 # Extract content from ToolMessage instance
                 output = output.content
-            if not isinstance(output, str):
-                output = _safe_json(output)
-            inv.tool_call_result = output
+            if (
+                get_content_length_limit() is None
+                or _should_capture_span_content()
+            ):
+                inv.tool_call_result = (
+                    output if isinstance(output, str) else _safe_json(output)
+                )
             self._handler.stop_execute_tool(inv)
         except Exception:
             logger.debug("Failed to stop Tool span", exc_info=True)

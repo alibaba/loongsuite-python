@@ -38,6 +38,7 @@ from opentelemetry.util.genai.completion_hook import (
     CompletionHook,
     load_completion_hook,
 )
+from opentelemetry.util.genai.content import content_attributes
 from opentelemetry.util.genai.extended_handler import (
     ExtendedTelemetryHandler,
 )
@@ -217,8 +218,14 @@ class InferenceInvocation(LLMInvocation, _InvocationLifecycle):
             )
             for key, messages in message_attributes:
                 if messages:
-                    self.attributes[key] = gen_ai_json_dumps(
-                        [asdict(message) for message in messages]
+                    self.attributes.update(
+                        content_attributes(
+                            key,
+                            gen_ai_json_dumps(
+                                [asdict(message) for message in messages]
+                            ),
+                            compact_json=True,
+                        )
                     )
         log_record = self._owner._create_event(
             self,

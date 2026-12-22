@@ -12,9 +12,11 @@ from opentelemetry.instrumentation.slop_code.utils import (
     genai_messages,
     safe_get,
     set_optional_attr,
+    truncate_text,
 )
 from opentelemetry.semconv._incubating.attributes import gen_ai_attributes
 from opentelemetry.trace import SpanKind, Status, StatusCode
+from opentelemetry.util.genai.content import limit_content_attributes
 from opentelemetry.util.genai.extended_semconv import (
     gen_ai_extended_attributes,
 )
@@ -63,7 +65,9 @@ class _MiniSWEStepWrapper:
             attrs["gen_ai.input.messages"] = genai_messages(messages)
 
         span = self._tracer.start_span(
-            "react step", kind=SpanKind.INTERNAL, attributes=attrs
+            "react step",
+            kind=SpanKind.INTERNAL,
+            attributes=limit_content_attributes(attrs),
         )
         token = context_api.attach(trace_api.set_span_in_context(span))
         setattr(instance, _STEP_SPAN_ATTR, span)
@@ -113,7 +117,9 @@ def _record_step_result(instance, span, result, messages) -> None:
     )
     content = result.get("content")
     if not input_tokens:
-        input_tokens = _estimate_tokens(genai_messages(messages))
+        input_tokens = _estimate_tokens(
+            truncate_text(genai_messages(messages))
+        )
     if not output_tokens:
         output_tokens = _estimate_tokens(content)
     set_optional_attr(

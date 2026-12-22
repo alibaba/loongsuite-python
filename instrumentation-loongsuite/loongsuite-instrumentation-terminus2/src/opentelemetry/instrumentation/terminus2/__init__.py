@@ -67,6 +67,7 @@ from opentelemetry.instrumentation.instrumentor import BaseInstrumentor
 from opentelemetry.instrumentation.terminus2.package import _instruments
 from opentelemetry.instrumentation.utils import unwrap
 from opentelemetry.trace import SpanKind, Status, StatusCode
+from opentelemetry.util.genai.content import set_content_attribute
 
 logger = logging.getLogger(__name__)
 
@@ -140,11 +141,8 @@ _GEN_AI_REACT_ROUND = "gen_ai.react.round"
 _GEN_AI_REACT_FINISH_REASON = "gen_ai.react.finish_reason"
 
 # ── Content capture ─────────────────────────────────────────────────────────
-# Inputs / outputs (instruction text, terminal keystrokes, terminal output,
-# AgentResult summary) are captured **unconditionally and untruncated** —
-# they are the primary observability signal for terminus-2. If full content
-# is undesirable in a given deployment, configure exporter-side filtering or
-# attribute-length limits in the SDK instead.
+# Capture is unconditional. Content is unbounded unless the shared GenAI
+# length limit is configured.
 
 
 def _commands_to_arguments_json(commands) -> str:
@@ -459,7 +457,8 @@ class _PerformTaskWrapper:
             )
 
             if instruction:
-                span.set_attribute(
+                set_content_attribute(
+                    span,
                     _GEN_AI_INPUT_MESSAGES,
                     _text_messages_json("user", instruction),
                 )
@@ -490,7 +489,8 @@ class _PerformTaskWrapper:
             except Exception:
                 output_value = str(output_summary)
 
-            span.set_attribute(
+            set_content_attribute(
+                span,
                 _GEN_AI_OUTPUT_MESSAGES,
                 _text_messages_json("assistant", output_value),
             )
@@ -565,8 +565,8 @@ class _RunAgentLoopWrapper:
 
             system_instructions = getattr(instance, "_prompt_template", "")
             if system_instructions:
-                span.set_attribute(
-                    _GEN_AI_SYSTEM_INSTRUCTIONS, system_instructions
+                set_content_attribute(
+                    span, _GEN_AI_SYSTEM_INSTRUCTIONS, system_instructions
                 )
 
             span.set_attribute(
@@ -574,7 +574,8 @@ class _RunAgentLoopWrapper:
             )
 
             if original_instruction:
-                span.set_attribute(
+                set_content_attribute(
+                    span,
                     _GEN_AI_INPUT_MESSAGES,
                     _text_messages_json("user", original_instruction),
                 )
@@ -628,7 +629,8 @@ class _RunAgentLoopWrapper:
                 output_value = json.dumps(output_summary, ensure_ascii=False)
             except Exception:
                 output_value = str(output_summary)
-            span.set_attribute(
+            set_content_attribute(
+                span,
                 _GEN_AI_OUTPUT_MESSAGES,
                 _text_messages_json("assistant", output_value),
             )
@@ -683,7 +685,9 @@ class _ExecuteCommandsWrapper:
 
             arguments_json = _commands_to_arguments_json(commands)
             # Spec attribute (gen-ai.md §Tool)
-            span.set_attribute(_GEN_AI_TOOL_CALL_ARGUMENTS, arguments_json)
+            set_content_attribute(
+                span, _GEN_AI_TOOL_CALL_ARGUMENTS, arguments_json
+            )
 
             try:
                 result = wrapped(*args, **kwargs)
@@ -698,7 +702,9 @@ class _ExecuteCommandsWrapper:
             if terminal_output is not None:
                 output_text = str(terminal_output)
                 # Spec attribute (gen-ai.md §Tool)
-                span.set_attribute(_GEN_AI_TOOL_CALL_RESULT, output_text)
+                set_content_attribute(
+                    span, _GEN_AI_TOOL_CALL_RESULT, output_text
+                )
 
             span.set_status(Status(StatusCode.OK))
             return result
@@ -794,7 +800,8 @@ class _ParseResponseWrapper:
             span.set_attribute("terminus2.parser", self._parser_type)
 
             if response_text is not None:
-                span.set_attribute(
+                set_content_attribute(
+                    span,
                     _GEN_AI_INPUT_MESSAGES,
                     _text_messages_json("assistant", response_text),
                 )
@@ -829,7 +836,8 @@ class _ParseResponseWrapper:
                 output_value = json.dumps(output_summary, ensure_ascii=False)
             except Exception:
                 output_value = str(output_summary)
-            span.set_attribute(
+            set_content_attribute(
+                span,
                 _GEN_AI_OUTPUT_MESSAGES,
                 _text_messages_json("assistant", output_value),
             )

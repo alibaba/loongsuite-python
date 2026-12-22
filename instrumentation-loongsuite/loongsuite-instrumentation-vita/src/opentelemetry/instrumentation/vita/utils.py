@@ -24,6 +24,7 @@ import json
 import logging
 from typing import Any, List, Optional
 
+from opentelemetry.util.genai.content import get_content_length_limit
 from opentelemetry.util.genai.types import (
     FunctionToolDefinition,
     InputMessage,
@@ -37,7 +38,16 @@ from opentelemetry.util.genai.types import (
 
 logger = logging.getLogger(__name__)
 
-_MAX_CONTENT_LEN = 4096
+
+def _content(value: Any) -> str:
+    if get_content_length_limit() is None:
+        return str(value)[:4096]
+    if isinstance(value, (dict, list)):
+        try:
+            return json.dumps(value, ensure_ascii=False, default=str)
+        except (TypeError, ValueError):
+            return str(value)
+    return str(value)
 
 
 def _convert_vita_messages_to_input(messages: Any) -> List[InputMessage]:
@@ -65,12 +75,12 @@ def _convert_vita_messages_to_input(messages: Any) -> List[InputMessage]:
                     parts.append(
                         ToolCallResponse(
                             id=msg_id,
-                            response=str(content)[:_MAX_CONTENT_LEN],
+                            response=_content(content),
                         )
                     )
             else:
                 if content:
-                    parts.append(Text(content=str(content)[:_MAX_CONTENT_LEN]))
+                    parts.append(Text(content=_content(content)))
                 if tool_calls:
                     for tc in tool_calls:
                         tc_args = getattr(tc, "arguments", {})
@@ -105,7 +115,7 @@ def _convert_vita_assistant_to_output(msg: Any) -> List[OutputMessage]:
     tool_calls = getattr(msg, "tool_calls", None)
 
     if content:
-        parts.append(Text(content=str(content)[:_MAX_CONTENT_LEN]))
+        parts.append(Text(content=_content(content)))
     if tool_calls:
         for tc in tool_calls:
             tc_args = getattr(tc, "arguments", {})

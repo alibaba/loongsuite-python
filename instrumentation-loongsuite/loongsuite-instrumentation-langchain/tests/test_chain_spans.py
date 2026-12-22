@@ -26,11 +26,26 @@ from opentelemetry.instrumentation.langchain.internal.semconv import (
     OUTPUT_VALUE,
 )
 from opentelemetry.trace import StatusCode
+from opentelemetry.util.genai.content import get_content_length_limit
 
 
 def _find_chain_spans(span_exporter):
     spans = span_exporter.get_finished_spans()
     return [s for s in spans if s.name.startswith("chain ")]
+
+
+def test_chain_content_limit(instrument, span_exporter, monkeypatch, request):
+    monkeypatch.setenv(
+        "OTEL_INSTRUMENTATION_GENAI_MESSAGE_CONTENT_MAX_LENGTH", "32"
+    )
+    get_content_length_limit.cache_clear()
+    request.addfinalizer(get_content_length_limit.cache_clear)
+    chain = RunnableLambda(lambda data: {"length": len(data["text"])})
+    assert chain.invoke({"text": "x" * 100}) == {"length": 100}
+    attrs = _find_chain_spans(span_exporter)[0].attributes
+    assert INPUT_VALUE not in attrs
+    assert attrs["loongsuite.input.value.limit_action"] == "omitted"
+    assert json.loads(attrs[OUTPUT_VALUE]) == {"length": 100}
 
 
 class TestChainSpanCreation:

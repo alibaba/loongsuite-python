@@ -24,6 +24,7 @@ from opentelemetry.context import Context
 from opentelemetry.sdk.trace import SpanProcessor
 from opentelemetry.trace import Span as OtelSpan
 from opentelemetry.trace import SpanKind
+from opentelemetry.util.genai.content import content_updates
 
 from .semantic_conventions import (
     AUTOGEN_LIVE_SPAN_MARKER,
@@ -280,6 +281,12 @@ class AutoGenSemanticProcessor(SpanProcessor):
                 for attr_name in _CREATE_AGENT_LIFECYCLE_ATTRS:
                     _delete_attr_on_both(live, span, attr_name)
                 return
+
+            for key, replacement in content_updates(_span_attrs(span)):
+                if key not in replacement:
+                    _delete_attr_on_both(live, span, key)
+                for name, value in replacement.items():
+                    _set_attr_on_both(live, span, name, value)
 
             if span_kind and not _attr_value(span, GEN_AI_SPAN_KIND):
                 _set_attr_on_both(live, span, GEN_AI_SPAN_KIND, span_kind)

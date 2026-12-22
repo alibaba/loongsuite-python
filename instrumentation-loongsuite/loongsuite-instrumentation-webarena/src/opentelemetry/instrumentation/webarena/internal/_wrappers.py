@@ -95,6 +95,10 @@ from opentelemetry.trace import (
     Tracer,
     set_span_in_context,
 )
+from opentelemetry.util.genai.content import (
+    get_content_length_limit,
+    set_content_attribute,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -194,7 +198,8 @@ def _set_agent_content_attrs(
             if isinstance(instruction, dict):
                 intro = instruction.get("intro", "")
                 if intro:
-                    span.set_attribute(
+                    set_content_attribute(
+                        span,
                         "gen_ai.system_instructions",
                         _json_dumps(
                             [
@@ -213,7 +218,8 @@ def _set_agent_content_attrs(
             if isinstance(history, list) and history:
                 previous = str(history[-1])
             input_content = f"Task: {intent}\nPrevious action: {previous}"
-            span.set_attribute(
+            set_content_attribute(
+                span,
                 "gen_ai.input.messages",
                 _json_dumps(
                     [
@@ -281,7 +287,8 @@ def _open_task_spans(
         entry_span.set_attribute(WEBARENA_SITES, safe_json_dumps(sites))
     entry_span.set_attribute(WEBARENA_REQUIRE_LOGIN, require_login)
     if intent and capture_message_content():
-        entry_span.set_attribute(
+        set_content_attribute(
+            entry_span,
             "gen_ai.input.messages",
             _json_dumps(
                 [
@@ -307,7 +314,9 @@ def _open_task_spans(
     _set_common_attrs(chain_span, "CHAIN")
     chain_span.set_attribute(GenAI.GEN_AI_OPERATION_NAME, "workflow")
     if intent and capture_message_content():
-        chain_span.set_attribute("input.value", truncate_content(intent))
+        set_content_attribute(
+            chain_span, "input.value", truncate_content(intent)
+        )
     chain_token = otel_context.attach(set_span_in_context(chain_span))
     state.set_chain(chain_span, chain_token)
 
@@ -335,7 +344,8 @@ def _close_task_spans() -> None:
             chain.set_attribute(WEBARENA_TOOL_COUNT, tools)
             chain.set_attribute(WEBARENA_PARSING_FAILURE_COUNT, failures)
             if capture_message_content():
-                chain.set_attribute(
+                set_content_attribute(
+                    chain,
                     "output.value",
                     truncate_content(
                         f"Completed {steps} steps, {tools} tool calls, "
@@ -396,11 +406,14 @@ class EnvResetWrapper:
                     if isinstance(result, tuple) and len(result) >= 1:
                         obs = result[0]
                         if isinstance(obs, dict):
-                            obs_text = str(obs.get("text", ""))[:512]
+                            obs_text = str(obs.get("text", ""))
                         elif isinstance(obs, str):
-                            obs_text = obs[:512]
+                            obs_text = obs
+                        if get_content_length_limit() is None:
+                            obs_text = obs_text[:512]
                     if obs_text:
-                        entry.set_attribute(
+                        set_content_attribute(
+                            entry,
                             "gen_ai.output.messages",
                             _json_dumps(
                                 [
@@ -572,7 +585,8 @@ class NextActionWrapper:
             )
             if capture_message_content():
                 if raw_pred:
-                    span.set_attribute(
+                    set_content_attribute(
+                        span,
                         "gen_ai.output.messages",
                         _json_dumps(
                             [
@@ -683,8 +697,10 @@ class PromptConstructWrapper:
                     "url": url_before,
                     "previous_action": previous,
                 }
-                span.set_attribute(
-                    "input.value", safe_json_dumps(input_summary)
+                set_content_attribute(
+                    span,
+                    "input.value",
+                    safe_json_dumps(input_summary, content=True),
                 )
                 span.set_attribute("input.mime_type", "application/json")
 
@@ -723,8 +739,8 @@ class PromptConstructWrapper:
                 pass
 
             if capture_message_content():
-                span.set_attribute(
-                    "output.value", messages_to_input_value(prompt)
+                set_content_attribute(
+                    span, "output.value", messages_to_input_value(prompt)
                 )
                 span.set_attribute("output.mime_type", "application/json")
             return prompt
@@ -791,9 +807,10 @@ class EnvStepWrapper:
                     span.set_attribute(WEBARENA_BROWSER_ELEMENT_ID, str(eid))
 
             if capture_message_content():
-                span.set_attribute(
+                set_content_attribute(
+                    span,
                     GenAI.GEN_AI_TOOL_CALL_ARGUMENTS,
-                    safe_json_dumps(action_arguments(action)),
+                    safe_json_dumps(action_arguments(action), content=True),
                 )
 
             state.increment_tool()
@@ -836,7 +853,8 @@ class EnvStepWrapper:
                 span.set_status(Status(StatusCode.ERROR, fail_error))
 
             if capture_message_content():
-                span.set_attribute(
+                set_content_attribute(
+                    span,
                     GenAI.GEN_AI_TOOL_CALL_RESULT,
                     safe_json_dumps(
                         {
@@ -844,7 +862,8 @@ class EnvStepWrapper:
                             "fail_error": fail_error,
                             "url_after": url_after,
                             "terminated": terminated,
-                        }
+                        },
+                        content=True,
                     ),
                 )
 
@@ -933,7 +952,8 @@ class ConstructAgentWrapper:
                                 instr_data = json.load(f)
                             intro = instr_data.get("intro", "")
                             if intro:
-                                span.set_attribute(
+                                set_content_attribute(
+                                    span,
                                     "gen_ai.system_instructions",
                                     _json_dumps(
                                         [
@@ -1045,7 +1065,9 @@ class HuggingFaceCompletionWrapper:
                 and isinstance(prompt, str)
                 and prompt
             ):
-                span.set_attribute("input.value", truncate_content(prompt))
+                set_content_attribute(
+                    span, "input.value", truncate_content(prompt)
+                )
 
             try:
                 generation = wrapped(*args, **kwargs)
@@ -1055,8 +1077,8 @@ class HuggingFaceCompletionWrapper:
                 raise
 
             if capture_message_content() and isinstance(generation, str):
-                span.set_attribute(
-                    "output.value", truncate_content(generation)
+                set_content_attribute(
+                    span, "output.value", truncate_content(generation)
                 )
             span.set_attribute("gen_ai.output.type", "text")
 

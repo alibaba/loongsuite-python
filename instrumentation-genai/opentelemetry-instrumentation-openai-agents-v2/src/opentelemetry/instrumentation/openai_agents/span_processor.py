@@ -72,6 +72,11 @@ from opentelemetry.trace import (
 )
 from opentelemetry.util.types import AttributeValue
 
+try:
+    from opentelemetry.util.genai.content import limit_content_attributes
+except ImportError:  # Upstream GenAI Util
+    limit_content_attributes = None
+
 # Import all semantic convention constants
 # ---- GenAI semantic convention helpers (embedded from constants.py) ----
 
@@ -1425,16 +1430,17 @@ class GenAISemanticProcessor(TracingProcessor):
 
         try:
             # Extract and set attributes
-            attributes: dict[str, AttributeValue] = {}
             # Optimize for non-sampled spans to avoid heavy work
             if not otel_span.is_recording():
                 otel_span.end()
                 return
-            for key, value in self._extract_genai_attributes(
-                span, payload, agent_content
-            ):
+            attributes = dict(
+                self._extract_genai_attributes(span, payload, agent_content)
+            )
+            if limit_content_attributes:
+                limit_content_attributes(attributes)
+            for key, value in attributes.items():
                 otel_span.set_attribute(key, value)
-                attributes[key] = value
 
             if _is_instance_of(
                 span.span_data, (GenerationSpanData, ResponseSpanData)
