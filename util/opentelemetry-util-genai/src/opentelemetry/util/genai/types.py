@@ -17,7 +17,7 @@ from __future__ import annotations
 from contextvars import Token  # pylint: disable=W0611
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Any, Literal, Type, Union
+from typing import Any, Callable, Literal, Type, Union
 
 from typing_extensions import TypeAlias
 
@@ -319,6 +319,7 @@ class LLMInvocation(GenAIInvocation):
     attribute is calculated as (monotonic_first_token_s - monotonic_start_s) * 1e9
     and stored in nanoseconds.
     """
+    event_text_formatter: Callable[[str], str] | None = None
 
 
 @dataclass

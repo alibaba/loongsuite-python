@@ -74,6 +74,7 @@ from opentelemetry.trace import StatusCode, set_span_in_context
 from opentelemetry.util.genai.content import (
     get_content_length_limit,
     limit_content_attributes,
+    message_text,
     set_content_attribute,
 )
 from opentelemetry.util.genai.extended_handler import ExtendedTelemetryHandler
@@ -83,7 +84,6 @@ from opentelemetry.util.genai.extended_types import (
     InvokeAgentInvocation,
     ReactStepInvocation,
 )
-from opentelemetry.util.genai.span_utils import with_event_format
 from opentelemetry.util.genai.types import (
     Error,
     InputMessage,
@@ -131,7 +131,7 @@ def _close_active_step(handler: ExtendedTelemetryHandler) -> None:
         _step_invocation.set(None)
 
 
-def _truncate(text: str, max_chars: int) -> str:
+def _truncate(text: str, max_chars: int = _MESSAGE_CONTENT_MAX_CHARS) -> str:
     if len(text) <= max_chars:
         return text
     return text[:max_chars] + "...(truncated)"
@@ -146,15 +146,8 @@ def _stringify(value) -> str:
         return str(value)
 
 
-def _legacy_message(text: str) -> str:
-    return _truncate(text, _MESSAGE_CONTENT_MAX_CHARS)
-
-
-def _message_text(value) -> str:
-    text = _stringify(value)
-    return (
-        _legacy_message(text) if get_content_length_limit() is None else text
-    )
+def _message_part(value) -> Text:
+    return Text(content=message_text(_stringify(value), _truncate))
 
 
 def _tasks_to_input_messages(test_entry) -> List[InputMessage]:
@@ -168,13 +161,8 @@ def _tasks_to_input_messages(test_entry) -> List[InputMessage]:
     for task in tasks:
         if task in (None, "", [], {}):
             continue
-        messages.append(
-            InputMessage(
-                role="user",
-                parts=[Text(content=_message_text(task))],
-            )
-        )
-    return with_event_format(messages, _legacy_message)
+        messages.append(InputMessage(role="user", parts=[_message_part(task)]))
+    return messages
 
 
 def _task_results_to_output_messages(result) -> List[OutputMessage]:
@@ -187,11 +175,11 @@ def _task_results_to_output_messages(result) -> List[OutputMessage]:
         messages.append(
             OutputMessage(
                 role="assistant",
-                parts=[Text(content=_message_text(content))],
+                parts=[_message_part(content)],
                 finish_reason=_extract_finish_reason(task_result),
             )
         )
-    return with_event_format(messages, _legacy_message)
+    return messages
 
 
 def _get_message_attributes(input_messages, output_messages) -> dict:
@@ -412,6 +400,7 @@ class WildToolAgentWrapper:
             )
 
         invocation = InvokeAgentInvocation(
+            event_text_formatter=_truncate,
             provider=None,
             agent_name=type(instance).__name__,
             input_messages=_tasks_to_input_messages(test_entry),

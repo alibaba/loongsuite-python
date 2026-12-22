@@ -15,7 +15,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict
-from typing import Any, Callable, TypeVar
+from typing import Any, Callable
 
 from opentelemetry._logs import Logger, LogRecord
 from opentelemetry.context import get_current
@@ -32,6 +32,7 @@ from opentelemetry.trace import (
 from opentelemetry.trace.propagation import set_span_in_context
 from opentelemetry.trace.status import Status, StatusCode
 from opentelemetry.util.genai.content import (
+    captures_span_content,
     content_attributes,
     get_content_length_limit,
 )
@@ -103,125 +104,78 @@ def _output_message_dict(message: OutputMessage) -> dict[str, Any]:
     return fields
 
 
+def _message_payloads(
+    inputs: list[InputMessage],
+    outputs: list[OutputMessage],
+    system: list[MessagePart] | None,
+) -> dict[str, list[dict[str, Any]]]:
+    """Build independent copies for the span or event being written."""
+    payloads: dict[str, list[dict[str, Any]]] = {}
+    if inputs:
+        payloads[GenAI.GEN_AI_INPUT_MESSAGES] = [asdict(m) for m in inputs]
+    if outputs:
+        payloads[GenAI.GEN_AI_OUTPUT_MESSAGES] = [
+            _output_message_dict(m) for m in outputs
+        ]
+    if system:
+        payloads[GenAI.GEN_AI_SYSTEM_INSTRUCTIONS] = [
+            asdict(p) for p in system
+        ]
+    return payloads
+
+
 def _get_llm_messages_attributes_for_span(
     input_messages: list[InputMessage],
     output_messages: list[OutputMessage],
     system_instruction: list[MessagePart] | None = None,
 ) -> dict[str, Any]:
-    """Get message attributes formatted for span (JSON string format).
-
-    Returns empty dict if not in experimental mode or content capturing is disabled.
-    """
-    if not is_experimental_mode() or get_content_capturing_mode() not in (
-        ContentCapturingMode.SPAN_ONLY,
-        ContentCapturingMode.SPAN_AND_EVENT,
-    ):
+    """Serialize each captured span attribute independently."""
+    if not captures_span_content():
         return {}
-
-    optional_attrs = (
-        (
-            GenAI.GEN_AI_INPUT_MESSAGES,
-            gen_ai_json_dumps([asdict(m) for m in input_messages])
-            if input_messages
-            else None,
-        ),
-        (
-            GenAI.GEN_AI_OUTPUT_MESSAGES,
-            gen_ai_json_dumps(
-                [_output_message_dict(m) for m in output_messages]
-            )
-            if output_messages
-            else None,
-        ),
-        (
-            GenAI.GEN_AI_SYSTEM_INSTRUCTIONS,
-            gen_ai_json_dumps([asdict(p) for p in system_instruction])
-            if system_instruction
-            else None,
-        ),
+    payloads = _message_payloads(
+        input_messages, output_messages, system_instruction
     )
-
     attributes: dict[str, Any] = {}
-    for key, value in optional_attrs:
-        if value is not None:
-            attributes.update(
-                content_attributes(key, value, compact_json=True)
+    for key, messages in payloads.items():
+        attributes.update(
+            content_attributes(
+                key, gen_ai_json_dumps(messages), compact_json=True
             )
+        )
     return attributes
-
-
-_T = TypeVar("_T")
-
-
-class _EventMessages(list[_T]):
-    """Full span messages with an adapter's original event text policy."""
-
-    def __init__(
-        self, messages: list[_T], format_text: Callable[[str], str] = str
-    ):
-        super().__init__(messages)
-        self.format_text = format_text
-
-    def format_event(self, payload: list[dict[str, Any]]) -> None:
-        """Apply the old text limit to event copies only."""
-        for message in payload:
-            for part in message.get("parts", [message]):
-                if part.get("type") == "text":
-                    part["content"] = self.format_text(part["content"])
-                elif part.get("type") == "tool_call_response":
-                    part["response"] = self.format_text(part["response"])
-
-
-def with_event_format(
-    messages: list[_T], format_text: Callable[[str], str]
-) -> list[_T]:
-    """Keep the adapter's legacy event format when it bypasses an early cut."""
-    if messages and get_content_length_limit() is not None:
-        return _EventMessages(messages, format_text)
-    return messages
 
 
 def _get_llm_messages_attributes_for_event(
     input_messages: list[InputMessage],
     output_messages: list[OutputMessage],
     system_instruction: list[MessagePart] | None = None,
+    format_text: Callable[[str], str] | None = None,
 ) -> dict[str, Any]:
-    """Get message attributes formatted for event (structured format).
-
-    Returns empty dict if not in experimental mode or content capturing is disabled.
-    """
-    if not is_experimental_mode() or get_content_capturing_mode() not in (
+    """Keep each adapter's original text policy on the event copy."""
+    if not is_experimental_mode():
+        return {}
+    mode = get_content_capturing_mode()
+    if mode not in (
         ContentCapturingMode.EVENT_ONLY,
         ContentCapturingMode.SPAN_AND_EVENT,
     ):
         return {}
-
-    optional_attrs = (
-        (
-            GenAI.GEN_AI_INPUT_MESSAGES,
-            [asdict(m) for m in input_messages] if input_messages else None,
-        ),
-        (
-            GenAI.GEN_AI_OUTPUT_MESSAGES,
-            [_output_message_dict(m) for m in output_messages]
-            if output_messages
-            else None,
-        ),
-        (
-            GenAI.GEN_AI_SYSTEM_INSTRUCTIONS,
-            [asdict(p) for p in system_instruction]
-            if system_instruction
-            else None,
-        ),
+    payloads = _message_payloads(
+        input_messages, output_messages, system_instruction
     )
-
-    for (_, payload), source in zip(
-        optional_attrs, (input_messages, output_messages, system_instruction)
+    if (
+        mode == ContentCapturingMode.SPAN_AND_EVENT
+        and format_text
+        and get_content_length_limit() is not None
     ):
-        if isinstance(source, _EventMessages) and payload:
-            source.format_event(payload)
-
-    return {key: value for key, value in optional_attrs if value is not None}
+        for messages in payloads.values():
+            for message in messages:
+                for part in message.get("parts", [message]):
+                    if part.get("type") == "text":
+                        part["content"] = format_text(part["content"])
+                    elif part.get("type") == "tool_call_response":
+                        part["response"] = format_text(part["response"])
+    return payloads
 
 
 # LoongSuite Extension
@@ -321,6 +275,7 @@ def _maybe_emit_llm_event(
             invocation.input_messages,
             invocation.output_messages,
             invocation.system_instruction,
+            invocation.event_text_formatter,
         )
     )
     attributes.update(

@@ -154,15 +154,25 @@ class TestTextValue:
             assert result == "42"
 
 
+@pytest.fixture
+def set_content_limit(monkeypatch, request):
+    request.addfinalizer(get_content_length_limit.cache_clear)
+
+    def configure(limit):
+        name = "OTEL_INSTRUMENTATION_GENAI_MESSAGE_CONTENT_MAX_LENGTH"
+        monkeypatch.setenv(name, limit)
+        get_content_length_limit.cache_clear()
+
+    return configure
+
+
 class TestSpanMessage:
     @pytest.mark.parametrize("limit", ["256", "unlimited"])
-    def test_explicit_local_limit(self, _otel, monkeypatch, request, limit):
+    def test_explicit_local_limit(
+        self, _otel, monkeypatch, set_content_limit, limit
+    ):
         monkeypatch.setenv("ALGOTUNE_OTEL_MAX_CONTENT_LENGTH", "8")
-        monkeypatch.setenv(
-            "OTEL_INSTRUMENTATION_GENAI_MESSAGE_CONTENT_MAX_LENGTH", limit
-        )
-        get_content_length_limit.cache_clear()
-        request.addfinalizer(get_content_length_limit.cache_clear)
+        set_content_limit(limit)
         assert (
             _span_message("user", "x" * 20)["parts"][0]["content"]
             == "xxxxx..."
@@ -2738,18 +2748,14 @@ class TestHandleCommandContentCapture:
     """Tests HandleCommandWrapper with OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT
     enabled to cover tool_call_arguments and tool_call_result attribute lines."""
 
-    def test_tool_content_limit(self, _otel, monkeypatch, request):
+    def test_tool_content_limit(self, _otel, monkeypatch, set_content_limit):
         tracer, exporter = _otel
         monkeypatch.setattr(
             _wrappers_module,
             "OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT",
             True,
         )
-        monkeypatch.setenv(
-            "OTEL_INSTRUMENTATION_GENAI_MESSAGE_CONTENT_MAX_LENGTH", "8"
-        )
-        get_content_length_limit.cache_clear()
-        request.addfinalizer(get_content_length_limit.cache_clear)
+        set_content_limit("8")
         command = types.SimpleNamespace(
             command="edit", args={"code": "x" * 5000}
         )

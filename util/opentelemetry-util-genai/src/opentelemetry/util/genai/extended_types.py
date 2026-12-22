@@ -23,7 +23,7 @@ allowing for easy upstream synchronization without conflicts.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Dict, List
+from typing import Any, Callable, Dict, List
 
 from opentelemetry.trace import Span
 from opentelemetry.util.genai.types import (
@@ -209,6 +209,7 @@ class InvokeAgentInvocation:
     """Monotonic time when the first token of a streaming response arrived.
     The time-to-first-token attribute is derived from it as for
     ``LLMInvocation``."""
+    event_text_formatter: Callable[[str], str] | None = None
 
 
 @dataclass

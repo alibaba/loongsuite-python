@@ -85,9 +85,7 @@ def safe_json_dumps(
         text = str(value)
     if content and get_content_length_limit() is not None:
         return text
-    if max_len is None:
-        return truncate(text)
-    return truncate(text, max_len)
+    return truncate(text) if max_len is None else truncate(text, max_len)
 
 
 def action_type_name(action: Any) -> str:
@@ -141,8 +139,6 @@ def action_arguments(action: Any) -> dict[str, Any]:
 
 def messages_to_input_value(messages: Any) -> str:
     """Compact representation of an LLM/agent prompt for ``input.value``."""
-    if isinstance(messages, str):
-        return truncate_content(messages)
     if isinstance(messages, list):
         try:
             return safe_json_dumps(
@@ -151,5 +147,5 @@ def messages_to_input_value(messages: Any) -> str:
                 content=True,
             )
         except Exception:  # noqa: BLE001
-            return truncate_content(str(messages))
+            pass
     return truncate_content(str(messages))

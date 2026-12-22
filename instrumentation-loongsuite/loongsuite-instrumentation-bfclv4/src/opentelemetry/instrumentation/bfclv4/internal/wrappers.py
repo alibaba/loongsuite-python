@@ -72,7 +72,7 @@ from opentelemetry.instrumentation.bfclv4.utils import (
     truncate_text,
 )
 from opentelemetry.util.genai.content import (
-    get_content_length_limit,
+    message_text,
     set_content_attribute,
 )
 from opentelemetry.util.genai.extended_handler import (
@@ -84,7 +84,6 @@ from opentelemetry.util.genai.extended_types import (
     InvokeAgentInvocation,
     ReactStepInvocation,
 )
-from opentelemetry.util.genai.span_utils import with_event_format
 from opentelemetry.util.genai.types import (
     FunctionToolDefinition,
     GenericToolDefinition,
@@ -168,8 +167,7 @@ def _json_attr(value: Any) -> str:
 
 
 def _message_text(value: Any) -> str:
-    text = _safe_str(value)
-    return truncate_text(text) if get_content_length_limit() is None else text
+    return message_text(_safe_str(value), truncate_text)
 
 
 def _message_dict(role: str, content: Any) -> dict:
@@ -292,7 +290,7 @@ def _messages_to_input(messages: List[dict]) -> List[InputMessage]:
         if not parts:
             continue
         result.append(InputMessage(role=msg.get("role", "user"), parts=parts))
-    return with_event_format(result, truncate_text)
+    return result
 
 
 def _messages_to_output(
@@ -312,7 +310,7 @@ def _messages_to_output(
                 finish_reason=finish_reason,
             )
         )
-    return with_event_format(result, truncate_text)
+    return result
 
 
 def _test_entry_to_messages(test_entry: Any):
@@ -889,6 +887,7 @@ class BaseHandlerInferenceWrapper:
         )
 
         invocation = InvokeAgentInvocation(
+            event_text_formatter=truncate_text,
             provider=provider or "unknown",
             request_model=request_model,
             agent_id=test_entry_id,
@@ -932,9 +931,8 @@ class BaseHandlerInferenceWrapper:
                     system_inputs = to_text_input(
                         "system", _message_text(functions)
                     )
-                    inv.system_instruction = with_event_format(
-                        system_inputs[0].parts if system_inputs else [],
-                        truncate_text,
+                    inv.system_instruction = (
+                        system_inputs[0].parts if system_inputs else []
                     )
                 if inv.span is not None and inv.span.is_recording():
                     if input_messages_dicts:

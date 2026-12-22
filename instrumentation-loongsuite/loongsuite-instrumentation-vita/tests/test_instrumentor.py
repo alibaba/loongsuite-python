@@ -182,6 +182,18 @@ def _span_attrs(spans, name):
     return dict(span.attributes)
 
 
+@pytest.fixture
+def set_content_limit(monkeypatch, request):
+    request.addfinalizer(get_content_length_limit.cache_clear)
+
+    def configure(limit):
+        name = "OTEL_INSTRUMENTATION_GENAI_MESSAGE_CONTENT_MAX_LENGTH"
+        monkeypatch.setenv(name, limit)
+        get_content_length_limit.cache_clear()
+
+    return configure
+
+
 class TestVitaInstrumentor:
     def test_instrument_and_uninstrument(
         self, tracer_provider, logger_provider, meter_provider
@@ -204,6 +216,25 @@ class TestVitaInstrumentor:
 
 
 class TestLLMSpan:
+    @pytest.mark.parametrize("mode", ["NO_CONTENT", "EVENT_ONLY"])
+    def test_no_full_message_without_span_capture(
+        self, monkeypatch, set_content_limit, mode
+    ):
+        from opentelemetry.instrumentation.vita.patch import wrap_generate
+
+        monkeypatch.setenv(
+            "OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT", mode
+        )
+        set_content_limit("32")
+        handler = MagicMock()
+        message = SimpleNamespace(role="user", content="x" * 100000)
+        wrap_generate(lambda *_: None, None, ("test", [message]), {}, handler)
+        invocation = handler.start_llm.call_args.args[0]
+        assert (
+            invocation.input_messages[0].parts[0].content
+            == message.content[:4096]
+        )
+
     @pytest.mark.parametrize("mode", ["EVENT_ONLY", "SPAN_AND_EVENT"])
     @pytest.mark.parametrize("limit", ["", "32", "unlimited"])
     def test_event_keeps_legacy_messages(
@@ -212,7 +243,7 @@ class TestLLMSpan:
         span_exporter,
         log_exporter,
         monkeypatch,
-        request,
+        set_content_limit,
         mode,
         limit,
     ):
@@ -222,11 +253,7 @@ class TestLLMSpan:
         monkeypatch.setenv(
             "OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT", mode
         )
-        monkeypatch.setenv(
-            "OTEL_INSTRUMENTATION_GENAI_MESSAGE_CONTENT_MAX_LENGTH", limit
-        )
-        get_content_length_limit.cache_clear()
-        request.addfinalizer(get_content_length_limit.cache_clear)
+        set_content_limit(limit)
         text = "x" * 5000
         with (
             patch("vita.utils.llm_utils.models", FAKE_MODELS_CONFIG),
@@ -347,17 +374,12 @@ class TestLLMSpan:
 
 class TestToolSpan:
     def test_unlimited_tool_content(
-        self, instrument, span_exporter, monkeypatch, request
+        self, instrument, span_exporter, set_content_limit
     ):
         from vita.data_model.message import ToolCall
         from vita.environment.environment import Environment
 
-        monkeypatch.setenv(
-            "OTEL_INSTRUMENTATION_GENAI_MESSAGE_CONTENT_MAX_LENGTH",
-            "unlimited",
-        )
-        get_content_length_limit.cache_clear()
-        request.addfinalizer(get_content_length_limit.cache_clear)
+        set_content_limit("unlimited")
         env = Environment(domain_name="delivery", tools=FakeTools())
         args = {"order_id": "x" * 9000}
         result = env.get_response(

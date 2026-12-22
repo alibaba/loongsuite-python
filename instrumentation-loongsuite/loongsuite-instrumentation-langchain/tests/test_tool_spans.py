@@ -27,7 +27,6 @@ from opentelemetry.semconv._incubating.attributes import (
     gen_ai_attributes as GenAIAttributes,
 )
 from opentelemetry.trace import StatusCode
-from opentelemetry.util.genai.content import get_content_length_limit
 
 
 @tool
@@ -91,15 +90,9 @@ class TestToolSpanCreation:
 
 @pytest.mark.parametrize("limit", [None, "", "4096", "8192", "unlimited"])
 def test_tool_result_limit(
-    instrument, span_exporter, monkeypatch, request, limit
+    instrument, span_exporter, set_content_limit, limit
 ):
-    name = "OTEL_INSTRUMENTATION_GENAI_MESSAGE_CONTENT_MAX_LENGTH"
-    if limit is None:
-        monkeypatch.delenv(name, raising=False)
-    else:
-        monkeypatch.setenv(name, limit)
-    get_content_length_limit.cache_clear()
-    request.addfinalizer(get_content_length_limit.cache_clear)
+    set_content_limit(limit)
     value = {"items": ["x" * 5000]}
 
     @tool
@@ -123,6 +116,17 @@ def test_tool_result_limit(
             )
         else:
             assert json.loads(attrs[GEN_AI_TOOL_CALL_RESULT]) == value
+
+
+def test_oversized_number_is_omitted(
+    instrument, span_exporter, set_content_limit
+):
+    set_content_limit("3")
+    assert add_numbers.invoke({"a": 123455, "b": 1}) == 123456
+    attrs = _find_tool_spans(span_exporter)[-1].attributes
+    assert GEN_AI_TOOL_CALL_RESULT not in attrs
+    assert attrs["loongsuite.tool.call.result.limit_action"] == "omitted"
+    assert attrs["loongsuite.tool.call.result.original_length"] == 6
 
 
 class TestToolInputOutputContent:

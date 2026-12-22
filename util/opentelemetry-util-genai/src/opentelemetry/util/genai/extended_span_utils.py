@@ -36,7 +36,11 @@ from opentelemetry.semconv.attributes import (
 )
 from opentelemetry.trace import Span
 from opentelemetry.trace.propagation import set_span_in_context
-from opentelemetry.util.genai.content import content_attributes
+from opentelemetry.util.genai.content import (
+    captures_span_content,
+    content_attributes,
+    get_content_length_limit,
+)
 from opentelemetry.util.genai.extended_semconv.gen_ai_extended_attributes import (  # pylint: disable=no-name-in-module
     GEN_AI_EMBEDDINGS_DIMENSION_COUNT,
     GEN_AI_REACT_FINISH_REASON,
@@ -281,34 +285,32 @@ def _get_tool_call_data_attributes(
     tool_call_arguments: Any,
     tool_call_result: Any,
 ) -> dict[str, Any]:
-    """
-    Get tool call arguments and result attributes.
-    This is a controlled operation that only records sensitive tool data when:
-    - Experimental mode is enabled
-    - Content capturing mode is SPAN_ONLY or SPAN_AND_EVENT
-
-    Returns empty dict if not in experimental mode or content capturing is disabled.
-    """
+    """Record tool fields independently, only when span capture is enabled."""
     attributes: dict[str, Any] = {}
-    if not is_experimental_mode() or get_content_capturing_mode() not in (
-        ContentCapturingMode.SPAN_ONLY,
-        ContentCapturingMode.SPAN_AND_EVENT,
-    ):
+    if not captures_span_content():
         return attributes
 
     for key, value in (
         (GEN_AI_TOOL_CALL_ARGUMENTS, tool_call_arguments),
         (GEN_AI_TOOL_CALL_RESULT, tool_call_result),
     ):
-        if value is not None:
-            is_text = isinstance(value, str)
-            attributes.update(
-                content_attributes(
-                    key,
-                    value if is_text else gen_ai_json_dumps(value),
-                    compact_json=not is_text,
-                )
-            )
+        if value is None:
+            continue
+        if isinstance(value, str):
+            attributes.update(content_attributes(key, value))
+            continue
+        try:
+            text = gen_ai_json_dumps(value)
+        except (TypeError, ValueError, RecursionError):
+            if get_content_length_limit() is None:
+                raise
+            try:
+                text = gen_ai_json_dumps(value, default=str)
+            except (TypeError, ValueError, RecursionError):
+                # Unsupported keys or cycles must not prevent the span from ending.
+                attributes.update(content_attributes(key, str(value)))
+                continue
+        attributes.update(content_attributes(key, text, compact_json=True))
 
     return attributes
 
@@ -576,6 +578,7 @@ def _maybe_emit_invoke_agent_event(
             invocation.input_messages,
             invocation.output_messages,
             invocation.system_instruction,
+            invocation.event_text_formatter,
         )
     )
 

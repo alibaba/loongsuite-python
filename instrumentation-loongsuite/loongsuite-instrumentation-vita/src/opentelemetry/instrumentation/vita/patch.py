@@ -32,7 +32,11 @@ from contextvars import ContextVar
 from typing import Optional
 
 from opentelemetry.trace import SpanKind, Status, StatusCode
-from opentelemetry.util.genai.content import set_content_attribute
+from opentelemetry.util.genai.content import (
+    captures_span_content,
+    get_content_length_limit,
+    set_content_attribute,
+)
 from opentelemetry.util.genai.extended_handler import ExtendedTelemetryHandler
 from opentelemetry.util.genai.extended_semconv import (
     gen_ai_extended_attributes,
@@ -43,7 +47,6 @@ from opentelemetry.util.genai.extended_types import (
     InvokeAgentInvocation,
     ReactStepInvocation,
 )
-from opentelemetry.util.genai.span_utils import with_event_format
 from opentelemetry.util.genai.types import (
     Error,
     InputMessage,
@@ -53,7 +56,6 @@ from opentelemetry.util.genai.types import (
 )
 
 from .utils import (
-    _content,
     _convert_vita_assistant_to_output,
     _convert_vita_messages_to_input,
     _get_tool_definitions,
@@ -109,7 +111,7 @@ def wrap_run_task(
         invocation.input_messages = [
             InputMessage(
                 role="user",
-                parts=[Text(content=_content(task.instructions))],
+                parts=[Text(content=_message_text(task.instructions))],
             )
         ]
 
@@ -159,7 +161,7 @@ def wrap_orchestrator_run(
 
     input_text = ""
     if task and hasattr(task, "instructions") and task.instructions:
-        input_text = _content(task.instructions)
+        input_text = _message_text(task.instructions)
 
     tracer = handler._tracer
 
@@ -300,6 +302,7 @@ def wrap_generate_next_message(
         model = getattr(instance, "llm", None)
 
         invocation = InvokeAgentInvocation(
+            event_text_formatter=_legacy_text,
             provider="vitabench",
             agent_name=agent_name,
             request_model=model,
@@ -319,14 +322,11 @@ def wrap_generate_next_message(
             and hasattr(state, "system_messages")
             and state.system_messages
         ):
-            invocation.system_instruction = with_event_format(
-                [
-                    Text(content=_message_text(sm.content))
-                    for sm in state.system_messages
-                    if sm and getattr(sm, "content", None)
-                ],
-                _legacy_text,
-            )
+            invocation.system_instruction = [
+                Text(content=_message_text(sm.content))
+                for sm in state.system_messages
+                if sm and getattr(sm, "content", None)
+            ]
 
         # tool_definitions
         tools = getattr(instance, "tools", None)
@@ -386,6 +386,7 @@ def wrap_generate(
     temperature = kwargs.get("temperature")
 
     invocation = LLMInvocation(
+        event_text_formatter=_legacy_text,
         request_model=model or "unknown",
         provider=_infer_provider(model or ""),
         temperature=temperature,
@@ -470,14 +471,19 @@ def wrap_get_response(
         tool_type="function",
     )
 
-    # tool_call_arguments
-    if message and hasattr(message, "arguments") and message.arguments:
-        try:
-            invocation.tool_call_arguments = _content(
-                json.dumps(message.arguments, ensure_ascii=False, default=str)
-            )
-        except Exception:
-            invocation.tool_call_arguments = _content(str(message.arguments))
+    legacy = get_content_length_limit() is None
+    capture = legacy or captures_span_content()
+    if capture and message and getattr(message, "arguments", None):
+        args_value = message.arguments
+        if legacy:
+            try:
+                args_value = json.dumps(
+                    args_value, ensure_ascii=False, default=str
+                )
+            except Exception:
+                args_value = str(args_value)
+            args_value = _legacy_text(args_value)
+        invocation.tool_call_arguments = args_value
 
     handler.start_execute_tool(invocation)
 
@@ -485,8 +491,10 @@ def wrap_get_response(
         result = wrapped(*args, **kwargs)
 
         # tool_call_result
-        if result and getattr(result, "content", None):
-            invocation.tool_call_result = _content(result.content)
+        if capture and result and getattr(result, "content", None):
+            invocation.tool_call_result = (
+                _legacy_text(str(result.content)) if legacy else result.content
+            )
 
         # Check if tool reported an error
         if result and getattr(result, "error", False):

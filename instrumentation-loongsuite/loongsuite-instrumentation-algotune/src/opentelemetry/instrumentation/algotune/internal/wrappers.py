@@ -118,17 +118,6 @@ def _message_text(value: Any) -> str:
     return truncate(text, limit) if limit > 0 else text
 
 
-def _set_content(span: Span, key: str, value: Any) -> None:
-    if get_content_length_limit() is None:
-        span.set_attribute(key, truncate(value))
-    else:
-        span.set_attributes(
-            content_attributes(
-                key, _text_value(value), local_limit=_local_limit()
-            )
-        )
-
-
 def _span_message(role: str, content: Any) -> dict[str, Any]:
     return {
         "role": role or "user",
@@ -260,22 +249,26 @@ def _task_json_value(value: Any) -> str:
     return truncate(text) if get_content_length_limit() is None else text
 
 
-def _set_task_value(span: Span, key: str, value: Any) -> None:
+def _set_content(span: Span, key: str, value: Any) -> None:
+    if key in ("input.value", "output.value"):
+        text = _task_json_value(value)
+    elif get_content_length_limit() is None:
+        text = truncate(value)
+    else:
+        text = _text_value(value)
     span.set_attributes(
-        content_attributes(
-            key, _task_json_value(value), local_limit=_local_limit()
-        )
+        content_attributes(key, text, local_limit=_local_limit())
     )
 
 
 def _set_task_input(span: Span, value: Any) -> None:
     span.set_attribute("input.mime_type", "application/json")
-    _set_task_value(span, "input.value", value)
+    _set_content(span, "input.value", value)
 
 
 def _set_task_output(span: Span, value: Any) -> None:
     span.set_attribute("output.mime_type", "application/json")
-    _set_task_value(span, "output.value", value)
+    _set_content(span, "output.value", value)
 
 
 # ---------------------------------------------------------------------------

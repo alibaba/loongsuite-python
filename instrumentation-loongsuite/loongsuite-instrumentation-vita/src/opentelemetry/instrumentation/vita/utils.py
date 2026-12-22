@@ -24,8 +24,7 @@ import json
 import logging
 from typing import Any, List, Optional
 
-from opentelemetry.util.genai.content import get_content_length_limit
-from opentelemetry.util.genai.span_utils import with_event_format
+from opentelemetry.util.genai.content import message_text
 from opentelemetry.util.genai.types import (
     FunctionToolDefinition,
     InputMessage,
@@ -45,20 +44,7 @@ def _legacy_text(value: str) -> str:
 
 
 def _message_text(value: Any) -> str:
-    text = str(value)
-    return _legacy_text(text) if get_content_length_limit() is None else text
-
-
-def _content(value: Any) -> str:
-    if (
-        isinstance(value, (dict, list))
-        and get_content_length_limit() is not None
-    ):
-        try:
-            return json.dumps(value, ensure_ascii=False, default=str)
-        except (TypeError, ValueError):
-            pass
-    return _message_text(value)
+    return message_text(str(value), _legacy_text)
 
 
 def _convert_vita_messages_to_input(messages: Any) -> List[InputMessage]:
@@ -113,7 +99,7 @@ def _convert_vita_messages_to_input(messages: Any) -> List[InputMessage]:
             logger.debug(f"Error converting vita message: {e}")
             continue
 
-    return with_event_format(result, _legacy_text)
+    return result
 
 
 def _convert_vita_assistant_to_output(msg: Any) -> List[OutputMessage]:
@@ -145,14 +131,11 @@ def _convert_vita_assistant_to_output(msg: Any) -> List[OutputMessage]:
     if not parts:
         parts.append(Text(content=""))
 
-    return with_event_format(
-        [
-            OutputMessage(
-                role="assistant", parts=parts, finish_reason=finish_reason
-            )
-        ],
-        _legacy_text,
-    )
+    return [
+        OutputMessage(
+            role="assistant", parts=parts, finish_reason=finish_reason
+        )
+    ]
 
 
 def _infer_provider(model_name: str) -> str:

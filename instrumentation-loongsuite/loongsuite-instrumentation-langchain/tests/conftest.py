@@ -32,9 +32,25 @@ from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
     InMemorySpanExporter,
 )
+from opentelemetry.util.genai.content import get_content_length_limit
 from opentelemetry.util.genai.environment_variables import (
     OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT,
 )
+
+
+@pytest.fixture
+def set_content_limit(monkeypatch, request):
+    request.addfinalizer(get_content_length_limit.cache_clear)
+
+    def configure(limit):
+        name = "OTEL_INSTRUMENTATION_GENAI_MESSAGE_CONTENT_MAX_LENGTH"
+        if limit is None:
+            monkeypatch.delenv(name, raising=False)
+        else:
+            monkeypatch.setenv(name, limit)
+        get_content_length_limit.cache_clear()
+
+    return configure
 
 
 def pytest_configure(config: pytest.Config):

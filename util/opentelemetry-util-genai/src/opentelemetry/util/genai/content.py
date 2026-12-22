@@ -20,13 +20,18 @@ import json
 import logging
 import os
 import re
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from functools import lru_cache
 from typing import Any
 
 from opentelemetry.trace import Span
 from opentelemetry.util.genai.extended_environment_variables import (
     OTEL_INSTRUMENTATION_GENAI_MESSAGE_CONTENT_MAX_LENGTH,
+)
+from opentelemetry.util.genai.utils import (
+    ContentCapturingMode,
+    get_content_capturing_mode,
+    is_experimental_mode,
 )
 
 # Match quoted strings as a unit so only insignificant whitespace is removed.
@@ -64,6 +69,20 @@ def get_content_length_limit() -> int | None:
         name,
     )
     return None
+
+
+def captures_span_content() -> bool:
+    return is_experimental_mode() and get_content_capturing_mode() in (
+        ContentCapturingMode.SPAN_ONLY,
+        ContentCapturingMode.SPAN_AND_EVENT,
+    )
+
+
+def message_text(text: str, legacy: Callable[[str], str]) -> str:
+    """Bypass an adapter's early cut only when a span needs the full text."""
+    if get_content_length_limit() is None or not captures_span_content():
+        return legacy(text)
+    return text
 
 
 def content_attributes(
