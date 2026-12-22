@@ -36,6 +36,7 @@ from opentelemetry.semconv.attributes import (
 )
 from opentelemetry.trace import Span
 from opentelemetry.trace.propagation import set_span_in_context
+from opentelemetry.util.genai.content import content_attributes
 from opentelemetry.util.genai.extended_semconv.gen_ai_extended_attributes import (  # pylint: disable=no-name-in-module
     GEN_AI_EMBEDDINGS_DIMENSION_COUNT,
     GEN_AI_REACT_FINISH_REASON,
@@ -295,20 +296,18 @@ def _get_tool_call_data_attributes(
     ):
         return attributes
 
-    if tool_call_arguments is not None:
-        if isinstance(tool_call_arguments, str):
-            attributes[GEN_AI_TOOL_CALL_ARGUMENTS] = tool_call_arguments
-        else:
-            attributes[GEN_AI_TOOL_CALL_ARGUMENTS] = gen_ai_json_dumps(
-                tool_call_arguments
-            )
-
-    if tool_call_result is not None:
-        if isinstance(tool_call_result, str):
-            attributes[GEN_AI_TOOL_CALL_RESULT] = tool_call_result
-        else:
-            attributes[GEN_AI_TOOL_CALL_RESULT] = gen_ai_json_dumps(
-                tool_call_result
+    for key, value in (
+        (GEN_AI_TOOL_CALL_ARGUMENTS, tool_call_arguments),
+        (GEN_AI_TOOL_CALL_RESULT, tool_call_result),
+    ):
+        if value is not None:
+            is_text = isinstance(value, str)
+            attributes.update(
+                content_attributes(
+                    key,
+                    value if is_text else gen_ai_json_dumps(value),
+                    compact_json=not is_text,
+                )
             )
 
     return attributes
@@ -502,6 +501,9 @@ def _apply_execute_tool_finish_attributes(
     span: Span, invocation: ExecuteToolInvocation
 ) -> None:
     """Apply attributes for execute_tool operations."""
+    if not span.is_recording():
+        return
+
     span.update_name(
         f"{GenAI.GenAiOperationNameValues.EXECUTE_TOOL.value} {invocation.tool_name}".strip()
     )
@@ -595,6 +597,9 @@ def _apply_invoke_agent_finish_attributes(
     span: Span, invocation: InvokeAgentInvocation
 ) -> None:
     """Apply attributes for invoke_agent operations."""
+    if not span.is_recording():
+        return
+
     # Update span name
     span.update_name(_get_invoke_agent_span_name(invocation))
 
@@ -772,6 +777,8 @@ def _apply_entry_finish_attributes(
     span: Span, invocation: EntryInvocation
 ) -> None:
     """Apply attributes for Entry operations (LoongSuite ENTRY span kind)."""
+    if not span.is_recording():
+        return
 
     span.update_name("enter_ai_application_system")
 

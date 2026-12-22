@@ -31,6 +31,7 @@ from opentelemetry.trace import (
 )
 from opentelemetry.trace.propagation import set_span_in_context
 from opentelemetry.trace.status import Status, StatusCode
+from opentelemetry.util.genai.content import content_attributes
 from opentelemetry.util.genai.extended_semconv import (
     gen_ai_extended_attributes as GenAIExtended,  # LoongSuite Extension
 )
@@ -137,7 +138,13 @@ def _get_llm_messages_attributes_for_span(
         ),
     )
 
-    return {key: value for key, value in optional_attrs if value is not None}
+    attributes: dict[str, Any] = {}
+    for key, value in optional_attrs:
+        if value is not None:
+            attributes.update(
+                content_attributes(key, value, compact_json=True)
+            )
+    return attributes
 
 
 def _get_llm_messages_attributes_for_event(
@@ -298,6 +305,9 @@ def _apply_llm_finish_attributes(
     span: Span, invocation: LLMInvocation
 ) -> None:
     """Apply attributes/messages common to finish() paths."""
+    if not span.is_recording():
+        return
+
     # Update span name
     span.update_name(_get_llm_span_name(invocation))
 

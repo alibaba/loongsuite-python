@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Honor `OTEL_INSTRUMENTATION_GENAI_MESSAGE_CONTENT_MAX_LENGTH` for message,
+  tool and chain span attributes. Previously configured values now take effect.
+  Leave it unset or empty to keep existing behavior.
+  ([#308](https://github.com/alibaba/loongsuite-python/issues/308))
 - Test on Python 3.15 and add the Python 3.15 classifier.
 
 ### Fixed

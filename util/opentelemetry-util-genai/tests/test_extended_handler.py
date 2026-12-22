@@ -57,6 +57,7 @@ from opentelemetry.util.genai._multimodal_processing import (
 from opentelemetry.util.genai._multimodal_upload.config import (  # pylint: disable=no-name-in-module
     update_multimodal_runtime_config,
 )
+from opentelemetry.util.genai.content import get_content_length_limit
 from opentelemetry.util.genai.environment_variables import (
     OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT,
     OTEL_INSTRUMENTATION_GENAI_EMIT_EVENT,
@@ -927,6 +928,43 @@ class TestExtendedTelemetryHandler(unittest.TestCase):  # pylint: disable=too-ma
 
         # Verify system instruction is NOT captured
         self.assertNotIn(GenAI.GEN_AI_SYSTEM_INSTRUCTIONS, span_attrs)
+
+    @patch_env_vars(
+        stability_mode="gen_ai_latest_experimental",
+        content_capturing="SPAN_AND_EVENT",
+        OTEL_INSTRUMENTATION_GENAI_MESSAGE_CONTENT_MAX_LENGTH="32",
+    )
+    def test_span_limit_preserves_event_messages(self):
+        get_content_length_limit.cache_clear()
+        self.addCleanup(get_content_length_limit.cache_clear)
+        text = "x" * 64
+        with self.telemetry_handler.invoke_agent() as invocation:
+            invocation.agent_name = "agent"
+            invocation.input_messages = [
+                InputMessage(role="user", parts=[Text(content=text)])
+            ]
+            invocation.output_messages = [
+                OutputMessage(
+                    role="assistant",
+                    parts=[Text(content=text)],
+                    finish_reason="stop",
+                )
+            ]
+            invocation.system_instruction = [Text(content=text)]
+
+        span = _get_span_attributes(_get_single_span(self.span_exporter))
+        event = self.log_exporter.get_finished_logs()[0].log_record.attributes
+        for field in (
+            "input.messages",
+            "output.messages",
+            "system_instructions",
+        ):
+            self.assertNotIn(f"gen_ai.{field}", span)
+            self.assertEqual(
+                span[f"loongsuite.{field}.limit_action"], "omitted"
+            )
+            self.assertIn(text, str(event[f"gen_ai.{field}"]))
+            self.assertNotIn(f"loongsuite.{field}.limit_action", event)
 
     @patch_env_vars(
         stability_mode="gen_ai_latest_experimental",
