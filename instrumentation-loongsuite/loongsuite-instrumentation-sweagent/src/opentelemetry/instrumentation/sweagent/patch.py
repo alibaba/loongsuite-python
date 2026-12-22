@@ -310,7 +310,6 @@ def _start_agent(handler, instance, _kwargs):
     )
     instance_id, body = _problem_statement_id_and_text(problem)
     inv = InvokeAgentInvocation(
-        event_text_formatter=_truncate,
         provider=SWEAGENT_PROVIDER,
         agent_name=SWEAGENT_AGENT_NAME,
         agent_description=SWEAGENT_AGENT_DESCRIPTION,

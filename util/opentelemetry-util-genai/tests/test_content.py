@@ -107,6 +107,19 @@ def test_independent_limits_and_json_overhead(monkeypatch):
     }
 
 
+def test_cyclic_tool_argument_does_not_drop_result(monkeypatch):
+    monkeypatch.setenv(LENGTH, "8")
+    monkeypatch.setenv(
+        "OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT", "SPAN_ONLY"
+    )
+    args = {}
+    args["self"] = args
+    assert _get_tool_call_data_attributes(args, "ok") == {
+        "loongsuite.tool.call.arguments.limit_action": "omitted",
+        "gen_ai.tool.call.result": "ok",
+    }
+
+
 def test_character_limit_only_applies_to_content(monkeypatch):
     monkeypatch.setenv(LENGTH, "3")
     text = "工具🐍"

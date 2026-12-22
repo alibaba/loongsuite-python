@@ -85,9 +85,9 @@ from opentelemetry.util.genai.extended_types import (
     RetrievalInvocation,
 )
 from opentelemetry.util.genai.span_utils import (
-    _get_llm_messages_attributes_for_event,
+    _event_messages,
     _get_llm_messages_attributes_for_span,
-    _get_tool_definitions_for_span,
+    _span_content,
 )
 from opentelemetry.util.genai.types import Error
 from opentelemetry.util.genai.utils import (
@@ -307,8 +307,9 @@ def _get_tool_call_data_attributes(
             try:
                 text = gen_ai_json_dumps(value, default=str)
             except (TypeError, ValueError, RecursionError):
-                # Unsupported keys or cycles must not prevent the span from ending.
-                attributes.update(content_attributes(key, str(value)))
+                # A cycle or unsupported key has no valid JSON representation.
+                prefix = key.removeprefix("gen_ai.")
+                attributes[f"loongsuite.{prefix}.limit_action"] = "omitted"
                 continue
         attributes.update(content_attributes(key, text, compact_json=True))
 
@@ -572,15 +573,7 @@ def _maybe_emit_invoke_agent_event(
     attributes.update(_get_invoke_agent_request_attributes(invocation))
     attributes.update(_get_invoke_agent_response_attributes(invocation))
 
-    # Messages (structured format for events)
-    attributes.update(
-        _get_llm_messages_attributes_for_event(
-            invocation.input_messages,
-            invocation.output_messages,
-            invocation.system_instruction,
-            invocation.event_text_formatter,
-        )
-    )
+    attributes.update(_event_messages(invocation))
 
     # Add error.type if operation ended in error
     if error is not None:
@@ -613,21 +606,7 @@ def _apply_invoke_agent_finish_attributes(
     attributes.update(_get_invoke_agent_response_attributes(invocation))
     attributes.update(_get_invoke_agent_additional_span_attributes(invocation))
 
-    # Messages and system instruction (controlled by content capturing mode)
-    attributes.update(
-        _get_llm_messages_attributes_for_span(
-            invocation.input_messages,
-            invocation.output_messages,
-            invocation.system_instruction,
-        )
-    )
-
-    # Tool definitions (controlled by content capturing mode)
-    attributes.update(
-        _get_tool_definitions_for_span(invocation.tool_definitions)
-    )
-
-    # Custom attributes
+    attributes.update(_span_content(invocation))
     attributes.update(invocation.attributes)
 
     # Set all attributes on the span

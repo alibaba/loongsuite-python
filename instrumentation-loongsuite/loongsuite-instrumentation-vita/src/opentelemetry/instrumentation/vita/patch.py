@@ -302,7 +302,6 @@ def wrap_generate_next_message(
         model = getattr(instance, "llm", None)
 
         invocation = InvokeAgentInvocation(
-            event_text_formatter=_legacy_text,
             provider="vitabench",
             agent_name=agent_name,
             request_model=model,
@@ -386,7 +385,6 @@ def wrap_generate(
     temperature = kwargs.get("temperature")
 
     invocation = LLMInvocation(
-        event_text_formatter=_legacy_text,
         request_model=model or "unknown",
         provider=_infer_provider(model or ""),
         temperature=temperature,

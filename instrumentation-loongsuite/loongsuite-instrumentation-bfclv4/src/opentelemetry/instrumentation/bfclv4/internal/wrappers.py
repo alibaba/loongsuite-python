@@ -887,7 +887,6 @@ class BaseHandlerInferenceWrapper:
         )
 
         invocation = InvokeAgentInvocation(
-            event_text_formatter=truncate_text,
             provider=provider or "unknown",
             request_model=request_model,
             agent_id=test_entry_id,

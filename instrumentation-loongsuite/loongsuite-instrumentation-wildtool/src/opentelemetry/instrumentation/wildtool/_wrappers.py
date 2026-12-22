@@ -400,7 +400,6 @@ class WildToolAgentWrapper:
             )
 
         invocation = InvokeAgentInvocation(
-            event_text_formatter=_truncate,
             provider=None,
             agent_name=type(instance).__name__,
             input_messages=_tasks_to_input_messages(test_entry),

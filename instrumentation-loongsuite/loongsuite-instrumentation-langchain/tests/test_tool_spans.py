@@ -118,6 +118,25 @@ def test_tool_result_limit(
             assert json.loads(attrs[GEN_AI_TOOL_CALL_RESULT]) == value
 
 
+@pytest.mark.parametrize("limit", ["32", "unlimited"])
+def test_non_json_tool_result_is_omitted(
+    instrument, span_exporter, set_content_limit, limit
+):
+    set_content_limit(limit)
+    value = {("USD", "EUR"): [0.95] * 20}
+
+    @tool
+    def quotes(currency: str):
+        """Return quotes by currency pair."""
+        return value
+
+    assert quotes.invoke({"currency": "USD"}) == value
+    attrs = _find_tool_spans(span_exporter)[-1].attributes
+    assert GEN_AI_TOOL_CALL_ARGUMENTS in attrs
+    assert GEN_AI_TOOL_CALL_RESULT not in attrs
+    assert attrs["loongsuite.tool.call.result.limit_action"] == "omitted"
+
+
 def test_oversized_number_is_omitted(
     instrument, span_exporter, set_content_limit
 ):

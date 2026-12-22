@@ -183,6 +183,27 @@ _BROWSER_TOOL_DEFINITIONS = [
 ]
 
 
+def _set_message(
+    span: trace_api.Span,
+    role: str,
+    text: str,
+    finish_reason: str | None = None,
+) -> None:
+    part = {"type": "text", "content": text}
+    if role == "system":
+        set_content_attribute(
+            span, "gen_ai.system_instructions", _json_dumps([part])
+        )
+        return
+    key = (
+        "gen_ai.input.messages" if role == "user" else "gen_ai.output.messages"
+    )
+    message: dict[str, Any] = {"role": role, "parts": [part]}
+    if finish_reason:
+        message["finish_reason"] = finish_reason
+    set_content_attribute(span, key, _json_dumps([message]))
+
+
 def _set_agent_content_attrs(
     span: trace_api.Span,
     instance: Any,
@@ -198,18 +219,7 @@ def _set_agent_content_attrs(
             if isinstance(instruction, dict):
                 intro = instruction.get("intro", "")
                 if intro:
-                    set_content_attribute(
-                        span,
-                        "gen_ai.system_instructions",
-                        _json_dumps(
-                            [
-                                {
-                                    "type": "text",
-                                    "content": truncate_content(str(intro)),
-                                }
-                            ]
-                        ),
-                    )
+                    _set_message(span, "system", truncate_content(str(intro)))
 
         # gen_ai.input.messages — intent as user message
         if intent:
@@ -218,23 +228,7 @@ def _set_agent_content_attrs(
             if isinstance(history, list) and history:
                 previous = str(history[-1])
             input_content = f"Task: {intent}\nPrevious action: {previous}"
-            set_content_attribute(
-                span,
-                "gen_ai.input.messages",
-                _json_dumps(
-                    [
-                        {
-                            "role": "user",
-                            "parts": [
-                                {
-                                    "type": "text",
-                                    "content": truncate_content(input_content),
-                                }
-                            ],
-                        }
-                    ]
-                ),
-            )
+            _set_message(span, "user", truncate_content(input_content))
 
         # gen_ai.tool.definitions — browser action types
         span.set_attribute(
@@ -287,23 +281,7 @@ def _open_task_spans(
         entry_span.set_attribute(WEBARENA_SITES, safe_json_dumps(sites))
     entry_span.set_attribute(WEBARENA_REQUIRE_LOGIN, require_login)
     if intent and capture_message_content():
-        set_content_attribute(
-            entry_span,
-            "gen_ai.input.messages",
-            _json_dumps(
-                [
-                    {
-                        "role": "user",
-                        "parts": [
-                            {
-                                "type": "text",
-                                "content": truncate_content(intent),
-                            }
-                        ],
-                    }
-                ]
-            ),
-        )
+        _set_message(entry_span, "user", truncate_content(intent))
 
     entry_token = otel_context.attach(set_span_in_context(entry_span))
     state.set_entry(entry_span, entry_token)
@@ -412,23 +390,7 @@ class EnvResetWrapper:
                         if get_content_length_limit() is None:
                             obs_text = obs_text[:512]
                     if obs_text:
-                        set_content_attribute(
-                            entry,
-                            "gen_ai.output.messages",
-                            _json_dumps(
-                                [
-                                    {
-                                        "role": "assistant",
-                                        "parts": [
-                                            {
-                                                "type": "text",
-                                                "content": obs_text,
-                                            }
-                                        ],
-                                    }
-                                ]
-                            ),
-                        )
+                        _set_message(entry, "assistant", obs_text)
                 except Exception:  # noqa: BLE001
                     pass
 
@@ -583,30 +545,13 @@ class NextActionWrapper:
                 if isinstance(action, dict)
                 else None
             )
-            if capture_message_content():
-                if raw_pred:
-                    set_content_attribute(
-                        span,
-                        "gen_ai.output.messages",
-                        _json_dumps(
-                            [
-                                {
-                                    "role": "assistant",
-                                    "parts": [
-                                        {
-                                            "type": "text",
-                                            "content": truncate_content(
-                                                str(raw_pred)
-                                            ),
-                                        }
-                                    ],
-                                    "finish_reason": "stop"
-                                    if atype == "STOP"
-                                    else "action",
-                                }
-                            ]
-                        ),
-                    )
+            if capture_message_content() and raw_pred:
+                _set_message(
+                    span,
+                    "assistant",
+                    truncate_content(str(raw_pred)),
+                    "stop" if atype == "STOP" else "action",
+                )
 
             if atype == "NONE":
                 state.increment_parsing_failure()
@@ -952,19 +897,10 @@ class ConstructAgentWrapper:
                                 instr_data = json.load(f)
                             intro = instr_data.get("intro", "")
                             if intro:
-                                set_content_attribute(
+                                _set_message(
                                     span,
-                                    "gen_ai.system_instructions",
-                                    _json_dumps(
-                                        [
-                                            {
-                                                "type": "text",
-                                                "content": truncate_content(
-                                                    str(intro)
-                                                ),
-                                            }
-                                        ]
-                                    ),
+                                    "system",
+                                    truncate_content(str(intro)),
                                 )
                 except Exception:  # noqa: BLE001
                     pass

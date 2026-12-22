@@ -68,20 +68,46 @@ def get_content_length_limit() -> int | None:
     return None
 
 
-def captures_span_content() -> bool:
+def _capture_mode() -> ContentCapturingMode:
     if not utils.is_experimental_mode():
-        return False
-    return utils.get_content_capturing_mode() in (
+        return ContentCapturingMode.NO_CONTENT
+    return utils.get_content_capturing_mode()
+
+
+def captures_span_content() -> bool:
+    return _capture_mode() in (
         ContentCapturingMode.SPAN_ONLY,
         ContentCapturingMode.SPAN_AND_EVENT,
     )
 
 
+class _SpanText(str):
+    """Full span text with the adapter's shorter event representation."""
+
+    event_text: str
+
+
 def message_text(text: str, legacy: Callable[[str], str]) -> str:
-    """Bypass an adapter's early cut only when a span needs the full text."""
-    if get_content_length_limit() is None or not captures_span_content():
+    """Keep both representations only where an adapter previously cut text."""
+    if get_content_length_limit() is None:
         return legacy(text)
-    return text
+    mode = _capture_mode()
+    if mode == ContentCapturingMode.SPAN_ONLY:
+        return text
+    event_text = legacy(text)
+    if mode != ContentCapturingMode.SPAN_AND_EVENT or event_text == text:
+        return event_text
+    full = _SpanText(text)
+    full.event_text = event_text
+    return full
+
+
+def event_fields(items: list[tuple[str, Any]]) -> dict[str, Any]:
+    """Select the original event values during dataclass serialization."""
+    return {
+        key: value.event_text if isinstance(value, _SpanText) else value
+        for key, value in items
+    }
 
 
 def content_attributes(
