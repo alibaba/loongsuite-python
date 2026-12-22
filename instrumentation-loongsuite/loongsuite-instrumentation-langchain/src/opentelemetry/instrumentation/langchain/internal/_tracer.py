@@ -31,7 +31,7 @@ Run type → handler mapping
 --------------------------
 * **LLM / chat_model** → ``handler.start_llm`` / ``stop_llm`` / ``fail_llm``
 * **Chain (Agent)**     → ``handler.start_invoke_agent`` / …
-* **Chain (generic)**   → direct span creation
+* **Chain (generic)**   → direct span creation (no ``util-genai``)
 * **Tool**              → ``handler.start_execute_tool`` / …
 * **Retriever**         → ``handler.start_retrieval`` / …
 """
@@ -90,7 +90,6 @@ from opentelemetry.trace import (
 from opentelemetry.util.genai.content import (
     captures_span_content,
     get_content_length_limit,
-    set_content_attribute,
 )
 from opentelemetry.util.genai.extended_handler import ExtendedTelemetryHandler
 from opentelemetry.util.genai.extended_types import (
@@ -107,6 +106,11 @@ from opentelemetry.util.genai.types import (
     OutputMessage,
     Text,
     ToolCall,
+)
+from opentelemetry.util.genai.utils import (
+    ContentCapturingMode,
+    get_content_capturing_mode,
+    is_experimental_mode,
 )
 
 logger = logging.getLogger(__name__)
@@ -139,6 +143,23 @@ class _RunData:
     deepagents_skills_by_path: dict[str, dict[str, Any]] = field(
         default_factory=dict
     )
+
+
+def _should_capture_chain_content() -> bool:
+    """Check if chain input/output content should be recorded."""
+    try:
+        if not is_experimental_mode():
+            return False
+        return get_content_capturing_mode() in (
+            ContentCapturingMode.SPAN_ONLY,
+            ContentCapturingMode.SPAN_AND_EVENT,
+        )
+    except ValueError:
+        logger.debug(
+            "Content capturing mode check failed (experimental mode or mode value)",
+            exc_info=True,
+        )
+        return False
 
 
 def _extract_tool_call_arguments(inputs: Any) -> Any:
@@ -520,9 +541,9 @@ class LoongsuiteTracer(BaseTracer):
 
         span.set_attribute(GEN_AI_OPERATION_NAME, "chain")
         span.set_attribute(GEN_AI_SPAN_KIND, "CHAIN")
-        if span.is_recording() and captures_span_content():
+        if _should_capture_chain_content():
             inputs = getattr(run, "inputs", None) or {}
-            set_content_attribute(span, INPUT_VALUE, _safe_json(inputs))
+            span.set_attribute(INPUT_VALUE, _safe_json(inputs))
 
         # Attach chain span context so non-LangChain children nest correctly.
         current_context = (
@@ -630,9 +651,9 @@ class LoongsuiteTracer(BaseTracer):
         span = rd.span
         if span is None:
             return
-        if span.is_recording() and captures_span_content():
+        if _should_capture_chain_content():
             outputs = getattr(run, "outputs", None) or {}
-            set_content_attribute(span, OUTPUT_VALUE, _safe_json(outputs))
+            span.set_attribute(OUTPUT_VALUE, _safe_json(outputs))
         span.end()
         _safe_detach(rd.context_token)
 

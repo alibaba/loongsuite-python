@@ -417,7 +417,7 @@ def _populate_entry_span(span, captures: list[dict] | None) -> None:
                 input_msgs = _build_user_text_messages(prompt)
                 break
     if input_msgs:
-        set_content_attribute(span, GenAI.GEN_AI_INPUT_MESSAGES, input_msgs)
+        span.set_attribute(GenAI.GEN_AI_INPUT_MESSAGES, input_msgs)
 
     # Output: last agent's last response wins (most likely the final answer
     # the user would care about).
@@ -427,7 +427,7 @@ def _populate_entry_span(span, captures: list[dict] | None) -> None:
         if output_msgs:
             break
     if output_msgs:
-        set_content_attribute(span, GenAI.GEN_AI_OUTPUT_MESSAGES, output_msgs)
+        span.set_attribute(GenAI.GEN_AI_OUTPUT_MESSAGES, output_msgs)
 
 
 class EntryWrapper:
@@ -710,27 +710,23 @@ def _populate_agent_span(span, capture: dict, task_prompt: str) -> None:
 
     sys_prompt = capture.get("system_instructions", "") or ""
     if sys_prompt:
-        set_content_attribute(
-            span,
+        span.set_attribute(
             GenAI.GEN_AI_SYSTEM_INSTRUCTIONS,
             _serialize_system_instructions(sys_prompt),
         )
 
     input_msgs = capture.get("input_messages_str", "") or ""
     if input_msgs:
-        set_content_attribute(span, GenAI.GEN_AI_INPUT_MESSAGES, input_msgs)
+        span.set_attribute(GenAI.GEN_AI_INPUT_MESSAGES, input_msgs)
     elif task_prompt:
-        set_content_attribute(
-            span,
+        span.set_attribute(
             GenAI.GEN_AI_INPUT_MESSAGES,
             _build_user_text_messages(task_prompt),
         )
 
     last_response_str = capture.get("last_response_str", "") or ""
     if last_response_str:
-        set_content_attribute(
-            span, GenAI.GEN_AI_OUTPUT_MESSAGES, last_response_str
-        )
+        span.set_attribute(GenAI.GEN_AI_OUTPUT_MESSAGES, last_response_str)
 
 
 def _get_task_prompt(task) -> str:

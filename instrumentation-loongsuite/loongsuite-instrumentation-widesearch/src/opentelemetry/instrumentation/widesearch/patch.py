@@ -31,10 +31,6 @@ from contextvars import ContextVar
 
 from opentelemetry.trace import SpanKind, StatusCode
 from opentelemetry.trace.status import Status
-from opentelemetry.util.genai.content import (
-    get_content_length_limit,
-    set_content_attribute,
-)
 from opentelemetry.util.genai.extended_handler import ExtendedTelemetryHandler
 from opentelemetry.util.genai.extended_types import ReactStepInvocation
 from opentelemetry.util.genai.types import Error
@@ -332,21 +328,18 @@ def wrap_create_sub_agents_factory(
             span.set_attribute("gen_ai.operation.name", "run_task")
             span.set_attribute("gen_ai.framework", "widesearch")
 
-            legacy = get_content_length_limit() is None
             try:
                 safe_input = json.dumps(
                     [
                         {
                             "index": sa.get("index"),
-                            "prompt": sa.get("prompt", "")[:200]
-                            if legacy
-                            else sa.get("prompt", ""),
+                            "prompt": sa.get("prompt", "")[:200],
                         }
                         for sa in sub_agents
                     ],
                     ensure_ascii=False,
                 )
-                set_content_attribute(span, "input.value", safe_input)
+                span.set_attribute("input.value", safe_input)
             except Exception:
                 pass
 
@@ -359,9 +352,9 @@ def wrap_create_sub_agents_factory(
                         if isinstance(result.data, str)
                         else json.dumps(result.data, ensure_ascii=False)
                     )
-                    if legacy and len(output_str) > 4096:
+                    if len(output_str) > 4096:
                         output_str = output_str[:4096] + "...(truncated)"
-                    set_content_attribute(span, "output.value", output_str)
+                    span.set_attribute("output.value", output_str)
 
                 span.set_status(Status(StatusCode.OK))
                 return result

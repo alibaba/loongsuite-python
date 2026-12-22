@@ -73,9 +73,9 @@ from opentelemetry.trace import (
 from opentelemetry.util.types import AttributeValue
 
 try:
-    from opentelemetry.util.genai.content import limit_content_attributes
+    from opentelemetry.util.genai.content import content_attributes
 except ImportError:  # Upstream GenAI Util
-    limit_content_attributes = None
+    content_attributes = None
 
 # Import all semantic convention constants
 # ---- GenAI semantic convention helpers (embedded from constants.py) ----
@@ -1430,17 +1430,16 @@ class GenAISemanticProcessor(TracingProcessor):
 
         try:
             # Extract and set attributes
+            attributes: dict[str, AttributeValue] = {}
             # Optimize for non-sampled spans to avoid heavy work
             if not otel_span.is_recording():
                 otel_span.end()
                 return
-            attributes = dict(
-                self._extract_genai_attributes(span, payload, agent_content)
-            )
-            if limit_content_attributes:
-                limit_content_attributes(attributes)
-            for key, value in attributes.items():
+            for key, value in self._extract_genai_attributes(
+                span, payload, agent_content
+            ):
                 otel_span.set_attribute(key, value)
+                attributes[key] = value
 
             if _is_instance_of(
                 span.span_data, (GenerationSpanData, ResponseSpanData)
@@ -1964,14 +1963,24 @@ class GenAISemanticProcessor(TracingProcessor):
             and self._content_mode.capture_in_span
             and payload.tool_arguments is not None
         ):
-            yield GEN_AI_TOOL_CALL_ARGUMENTS, payload.tool_arguments
+            if content_attributes is None:
+                yield GEN_AI_TOOL_CALL_ARGUMENTS, payload.tool_arguments
+            else:
+                yield from content_attributes(
+                    GEN_AI_TOOL_CALL_ARGUMENTS, payload.tool_arguments
+                ).items()
 
         if (
             self.include_sensitive_data
             and self._content_mode.capture_in_span
             and payload.tool_result is not None
         ):
-            yield GEN_AI_TOOL_CALL_RESULT, payload.tool_result
+            if content_attributes is None:
+                yield GEN_AI_TOOL_CALL_RESULT, payload.tool_result
+            else:
+                yield from content_attributes(
+                    GEN_AI_TOOL_CALL_RESULT, payload.tool_result
+                ).items()
 
         yield (
             GEN_AI_OUTPUT_TYPE,

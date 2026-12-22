@@ -71,12 +71,7 @@ from dataclasses import asdict
 from typing import List, Optional
 
 from opentelemetry.trace import StatusCode, set_span_in_context
-from opentelemetry.util.genai.content import (
-    get_content_length_limit,
-    limit_content_attributes,
-    message_text,
-    set_content_attribute,
-)
+from opentelemetry.util.genai.content import set_content_attribute
 from opentelemetry.util.genai.extended_handler import ExtendedTelemetryHandler
 from opentelemetry.util.genai.extended_types import (
     EntryInvocation,
@@ -131,7 +126,7 @@ def _close_active_step(handler: ExtendedTelemetryHandler) -> None:
         _step_invocation.set(None)
 
 
-def _truncate(text: str, max_chars: int = _MESSAGE_CONTENT_MAX_CHARS) -> str:
+def _truncate(text: str, max_chars: int) -> str:
     if len(text) <= max_chars:
         return text
     return text[:max_chars] + "...(truncated)"
@@ -146,10 +141,6 @@ def _stringify(value) -> str:
         return str(value)
 
 
-def _message_part(value) -> Text:
-    return Text(content=message_text(_stringify(value), _truncate))
-
-
 def _tasks_to_input_messages(test_entry) -> List[InputMessage]:
     if not isinstance(test_entry, dict):
         return []
@@ -161,7 +152,18 @@ def _tasks_to_input_messages(test_entry) -> List[InputMessage]:
     for task in tasks:
         if task in (None, "", [], {}):
             continue
-        messages.append(InputMessage(role="user", parts=[_message_part(task)]))
+        messages.append(
+            InputMessage(
+                role="user",
+                parts=[
+                    Text(
+                        content=_truncate(
+                            _stringify(task), _MESSAGE_CONTENT_MAX_CHARS
+                        )
+                    )
+                ],
+            )
+        )
     return messages
 
 
@@ -175,7 +177,13 @@ def _task_results_to_output_messages(result) -> List[OutputMessage]:
         messages.append(
             OutputMessage(
                 role="assistant",
-                parts=[_message_part(content)],
+                parts=[
+                    Text(
+                        content=_truncate(
+                            _stringify(content), _MESSAGE_CONTENT_MAX_CHARS
+                        )
+                    )
+                ],
                 finish_reason=_extract_finish_reason(task_result),
             )
         )
@@ -197,7 +205,7 @@ def _get_message_attributes(input_messages, output_messages) -> dict:
             )
     except Exception as e:  # noqa: BLE001
         logger.debug("Failed to serialize message attrs: %s", e)
-    return limit_content_attributes(attributes)
+    return attributes
 
 
 def _set_message_attributes(invocation) -> None:
@@ -405,7 +413,7 @@ class WildToolAgentWrapper:
             input_messages=_tasks_to_input_messages(test_entry),
             conversation_id=test_entry.get("id"),
             request_model=getattr(instance, "model_name", None),
-            attributes=limit_content_attributes(attributes),
+            attributes=attributes,
         )
         self._handler.start_invoke_agent(invocation)
         _set_message_attributes(invocation)
@@ -488,8 +496,7 @@ class WildToolChainWrapper:
             chain_attributes["input.value"] = input_value
 
         with tracer.start_as_current_span(
-            name=span_name,
-            attributes=limit_content_attributes(chain_attributes),
+            name=span_name, attributes=chain_attributes
         ) as span:
             try:
                 result = wrapped(*args, **kwargs)
@@ -512,8 +519,7 @@ class WildToolChainWrapper:
 
                     # M1: ``output.value`` summarising chain outcome.
                     try:
-                        set_content_attribute(
-                            span,
+                        span.set_attribute(
                             "output.value",
                             json.dumps(
                                 {
@@ -566,11 +572,7 @@ class WildToolChainWrapper:
             if content is None:
                 continue
             text = _stringify(content)
-            return (
-                _truncate(text, _INPUT_VALUE_MAX_CHARS)
-                if get_content_length_limit() is None
-                else text
-            )
+            return _truncate(text, _INPUT_VALUE_MAX_CHARS)
         return None
 
     # -- M2 ---------------------------------------------------------------

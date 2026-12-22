@@ -25,7 +25,6 @@ from sweagent.agent.hooks.abstract import CombinedAgentHook
 from sweagent.run.hooks.abstract import CombinedRunHooks
 from sweagent.types import AgentInfo, AgentRunResult, StepOutput
 
-from opentelemetry.instrumentation.sweagent import SweagentInstrumentor
 from opentelemetry.instrumentation.sweagent.patch import (
     SWEAGENT_AGENT_NAME,
     SWEAGENT_BASH_TOOL_NAME,
@@ -39,15 +38,9 @@ from opentelemetry.instrumentation.sweagent.patch import (
     wrap_combined_run_hooks_on_instance_start,
     wrap_default_agent_handle_action,
 )
-from opentelemetry.sdk._logs import LoggerProvider
-from opentelemetry.sdk._logs.export import (
-    InMemoryLogRecordExporter,
-    SimpleLogRecordProcessor,
-)
 from opentelemetry.semconv._incubating.attributes import (
     gen_ai_attributes as GenAI,
 )
-from opentelemetry.util.genai.content import get_content_length_limit
 from opentelemetry.util.genai.extended_handler import ExtendedTelemetryHandler
 from opentelemetry.util.genai.extended_semconv.gen_ai_extended_attributes import (
     GEN_AI_SESSION_ID,
@@ -175,53 +168,6 @@ def test_react_step_span(instrumented_sweagent, span_exporter):
     assert attrs.get(GenAI.GEN_AI_OPERATION_NAME) == "react"
     assert attrs.get(GEN_AI_SPAN_KIND) == GenAiSpanKindValues.STEP.value
     assert attrs.get("gen_ai.react.round") == 1
-
-
-@pytest.mark.parametrize("limit", ["32", "unlimited"])
-def test_agent_event_preserves_long_summary(
-    tracer_provider, span_exporter, monkeypatch, limit
-):
-    monkeypatch.setenv(
-        "OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT", "SPAN_AND_EVENT"
-    )
-    monkeypatch.setenv(
-        "OTEL_INSTRUMENTATION_GENAI_MESSAGE_CONTENT_MAX_LENGTH", limit
-    )
-    get_content_length_limit.cache_clear()
-    logs = InMemoryLogRecordExporter()
-    provider = LoggerProvider()
-    provider.add_log_record_processor(SimpleLogRecordProcessor(logs))
-    instrumentor = SweagentInstrumentor()
-    instrumentor.instrument(
-        tracer_provider=tracer_provider, logger_provider=provider
-    )
-    stats = {f"model_{n}_cost": 1.23 for n in range(250)}
-    try:
-        run = CombinedRunHooks()
-        problem = MagicMock()
-        problem.get_problem_statement.return_value = "x" * 5000
-        run.on_instance_start(
-            index=0, env=MagicMock(), problem_statement=problem
-        )
-        hooks = CombinedAgentHook()
-        hooks.on_run_start()
-        hooks.on_run_done(trajectory=[], info=AgentInfo(model_stats=stats))
-        run.on_instance_completed(
-            result=AgentRunResult(info=AgentInfo(), trajectory=[])
-        )
-        event = logs.get_finished_logs()[0].log_record.attributes
-        assert event[GenAI.GEN_AI_INPUT_MESSAGES][0]["parts"][0][
-            "content"
-        ] == ("x" * 4096 + "...<truncated len=5000>")
-        key = GenAI.GEN_AI_OUTPUT_MESSAGES
-        assert event[key][0]["parts"][0]["content"].endswith(str(stats))
-        assert (key in span_exporter.get_finished_spans()[0].attributes) == (
-            limit == "unlimited"
-        )
-    finally:
-        instrumentor.uninstrument()
-        provider.shutdown()
-        get_content_length_limit.cache_clear()
 
 
 def test_invoke_agent_span(instrumented_sweagent, span_exporter):

@@ -385,14 +385,12 @@ class OTelTracingProcessor(TracingProcessor):
             self._set_model_config(span, data.model_config)
         if self._capture_content:
             if data.input:
-                set_content_attribute(
-                    span,
+                span.set_attribute(
                     "gen_ai.input.messages",
                     _safe_json(list(data.input)),
                 )
             if data.output:
-                set_content_attribute(
-                    span,
+                span.set_attribute(
                     "gen_ai.output.messages",
                     _safe_json(list(data.output)),
                 )
@@ -420,8 +418,7 @@ class OTelTracingProcessor(TracingProcessor):
                     usage.output_tokens,
                 )
         if self._capture_content and data.input:
-            set_content_attribute(
-                span,
+            span.set_attribute(
                 "gen_ai.input.messages",
                 _safe_json(data.input),
             )

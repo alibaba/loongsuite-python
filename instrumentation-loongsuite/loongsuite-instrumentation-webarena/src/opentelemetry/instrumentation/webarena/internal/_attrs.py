@@ -70,20 +70,18 @@ def truncate(value: str, max_len: int = WEBARENA_OTEL_MAX_ATTR_LENGTH) -> str:
 
 def truncate_content(value: str) -> str:
     """Trim a body / message-style attribute (longer cap than truncate())."""
-    if get_content_length_limit() is not None:
-        return value
     return truncate(value, WEBARENA_OTEL_PROMPT_PREVIEW_MAX_LEN)
 
 
 def safe_json_dumps(
-    value: Any, max_len: int | None = None, *, content: bool = False
+    value: Any, max_len: int | None = None, *, tool_content: bool = False
 ) -> str:
     """JSON-encode ``value`` with best-effort fallback to ``str``."""
     try:
         text = json.dumps(value, ensure_ascii=False, default=str)
     except Exception:  # noqa: BLE001
         text = str(value)
-    if content and get_content_length_limit() is not None:
+    if tool_content and get_content_length_limit() is not None:
         return text
     return truncate(text) if max_len is None else truncate(text, max_len)
 
@@ -139,13 +137,13 @@ def action_arguments(action: Any) -> dict[str, Any]:
 
 def messages_to_input_value(messages: Any) -> str:
     """Compact representation of an LLM/agent prompt for ``input.value``."""
+    if isinstance(messages, str):
+        return truncate_content(messages)
     if isinstance(messages, list):
         try:
             return safe_json_dumps(
-                messages,
-                max_len=WEBARENA_OTEL_PROMPT_PREVIEW_MAX_LEN,
-                content=True,
+                messages, max_len=WEBARENA_OTEL_PROMPT_PREVIEW_MAX_LEN
             )
         except Exception:  # noqa: BLE001
-            pass
+            return truncate_content(str(messages))
     return truncate_content(str(messages))

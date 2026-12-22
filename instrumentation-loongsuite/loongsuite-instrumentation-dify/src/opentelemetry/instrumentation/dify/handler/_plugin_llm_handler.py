@@ -53,6 +53,7 @@ class PluginLLMHandler(LLMBaseWrapper):
                 "gen_ai.model_name": kwargs.get("model"),
                 "gen_ai.request.model": kwargs.get("model"),
                 "gen_ai.request.is_stream": kwargs.get("stream", True),
+                "input.value": str(kwargs.get("prompt_messages", [])),
                 "component.name": "dify",
             }
             set_dict_value(
@@ -92,10 +93,8 @@ class PluginLLMHandler(LLMBaseWrapper):
                 )
 
             # 处理 prompt messages
-            set_dict_value(
-                attributes,
-                GEN_AI_INPUT_MESSAGES,
-                self._get_input_messages(kwargs),
+            attributes[GEN_AI_INPUT_MESSAGES] = self._get_input_messages(
+                kwargs
             )
 
             return attributes, kwargs.get("model")
@@ -261,11 +260,7 @@ class PluginLLMHandler(LLMBaseWrapper):
                         )
                         attributes["gen_ai.usage.total_tokens"] = total_tokens
 
-            set_dict_value(
-                attributes,
-                GEN_AI_OUTPUT_MESSAGES,
-                json.dumps([output_message]),
-            )
+            attributes[GEN_AI_OUTPUT_MESSAGES] = json.dumps([output_message])
             return attributes, input_tokens, output_tokens
         except Exception:
             return {}, 0, 0

@@ -39,13 +39,8 @@ from opentelemetry.instrumentation.mcp.utils import (
     _get_resource_result_size,
     _is_capture_content_enabled,
     _safe_dump_attributes,
-    _safe_json_dumps,
 )
 from opentelemetry.trace import SpanKind, Status, StatusCode
-from opentelemetry.util.genai.content import (
-    content_attributes,
-    get_content_length_limit,
-)
 
 logger = _get_logger(__name__)
 
@@ -62,16 +57,6 @@ try:
     _has_mcp_types = True
 except ImportError:
     _has_mcp_types = False
-
-
-def _content_attributes(key: str, value: Any) -> Dict[str, Any]:
-    dump = (
-        _safe_dump_attributes
-        if get_content_length_limit() is None
-        else _safe_json_dumps
-    )
-    text = dump(value)
-    return content_attributes(key, text) if text else {}
 
 
 class RequestHandler(ABC):
@@ -183,7 +168,7 @@ class RequestHandler(ABC):
         instance: Any,
         args: Tuple[Any, ...],
         kwargs: Mapping[str, Any],
-    ) -> Dict[str, Any]:
+    ) -> Dict[str, str]:
         try:
             input_attributes = {
                 MCPAttributes.COMPONENT_NAME: MCPAttributes.MCP_CLIENT,
@@ -199,12 +184,16 @@ class RequestHandler(ABC):
                 input_attributes[key] = self._get_target_name(args, kwargs)
 
             if _is_capture_content_enabled():
-                input_attributes.update(
-                    _content_attributes(
-                        MCPAttributes.MCP_PARAMETERS,
-                        {"args": args, "kwargs": kwargs},
-                    )
+                input_value = _safe_dump_attributes(
+                    {
+                        "args": args,
+                        "kwargs": kwargs,
+                    },
                 )
+                if input_value:
+                    input_attributes[MCPAttributes.MCP_PARAMETERS] = (
+                        input_value
+                    )
 
             if session_context := self._get_session_context(instance):
                 input_attributes.update(
@@ -227,13 +216,15 @@ class RequestHandler(ABC):
 
     def _get_output_attributes(
         self, response: Any
-    ) -> Tuple[Dict[str, Any], Union[str, None]]:
+    ) -> Tuple[Dict[str, str], Union[str, None]]:
         try:
-            output_attributes: Dict[str, Any] = {}
+            output_attributes: Dict[str, str] = {}
             if _is_capture_content_enabled():
-                output_attributes = _content_attributes(
-                    MCPAttributes.OUTPUT_VALUE, response
-                )
+                output_value = _safe_dump_attributes(response)
+                if output_value:
+                    output_attributes[MCPAttributes.OUTPUT_VALUE] = (
+                        output_value
+                    )
 
             response_size = RequestHandler._calculate_response_size(response)
             if response_size is not None:
@@ -274,8 +265,8 @@ class RequestHandler(ABC):
     def _record_metrics(
         self,
         start_time: float,
-        input_attributes: Union[Dict[str, Any], None],
-        output_attributes: Union[Dict[str, Any], None],
+        input_attributes: Union[Dict[str, str], None],
+        output_attributes: Union[Dict[str, str], None],
     ):
         metric_attributes: Dict[str, str] = {}
         for key in _metric_attribute_names:

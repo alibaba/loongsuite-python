@@ -35,7 +35,6 @@ from opentelemetry.trace import SpanKind, Status, StatusCode
 from opentelemetry.util.genai.content import (
     captures_span_content,
     get_content_length_limit,
-    set_content_attribute,
 )
 from opentelemetry.util.genai.extended_handler import ExtendedTelemetryHandler
 from opentelemetry.util.genai.extended_semconv import (
@@ -56,12 +55,11 @@ from opentelemetry.util.genai.types import (
 )
 
 from .utils import (
+    _MAX_CONTENT_LEN,
     _convert_vita_assistant_to_output,
     _convert_vita_messages_to_input,
     _get_tool_definitions,
     _infer_provider,
-    _legacy_text,
-    _message_text,
 )
 
 logger = logging.getLogger(__name__)
@@ -111,7 +109,9 @@ def wrap_run_task(
         invocation.input_messages = [
             InputMessage(
                 role="user",
-                parts=[Text(content=_message_text(task.instructions))],
+                parts=[
+                    Text(content=str(task.instructions)[:_MAX_CONTENT_LEN])
+                ],
             )
         ]
 
@@ -161,7 +161,7 @@ def wrap_orchestrator_run(
 
     input_text = ""
     if task and hasattr(task, "instructions") and task.instructions:
-        input_text = _message_text(task.instructions)
+        input_text = str(task.instructions)[:_MAX_CONTENT_LEN]
 
     tracer = handler._tracer
 
@@ -180,7 +180,7 @@ def wrap_orchestrator_run(
         },
     ) as span:
         if input_text:
-            set_content_attribute(span, "input.value", input_text)
+            span.set_attribute("input.value", input_text)
 
         try:
             result = wrapped(*args, **kwargs)
@@ -193,8 +193,8 @@ def wrap_orchestrator_run(
                 and hasattr(result, "termination_reason")
                 and result.termination_reason
             ):
-                set_content_attribute(
-                    span, "output.value", str(result.termination_reason)
+                span.set_attribute(
+                    "output.value", str(result.termination_reason)
                 )
 
             span.set_status(Status(StatusCode.OK))
@@ -322,7 +322,7 @@ def wrap_generate_next_message(
             and state.system_messages
         ):
             invocation.system_instruction = [
-                Text(content=_message_text(sm.content))
+                Text(content=str(sm.content)[:_MAX_CONTENT_LEN])
                 for sm in state.system_messages
                 if sm and getattr(sm, "content", None)
             ]
@@ -480,7 +480,7 @@ def wrap_get_response(
                 )
             except Exception:
                 args_value = str(args_value)
-            args_value = _legacy_text(args_value)
+            args_value = args_value[:_MAX_CONTENT_LEN]
         invocation.tool_call_arguments = args_value
 
     handler.start_execute_tool(invocation)
@@ -491,7 +491,9 @@ def wrap_get_response(
         # tool_call_result
         if capture and result and getattr(result, "content", None):
             invocation.tool_call_result = (
-                _legacy_text(str(result.content)) if legacy else result.content
+                str(result.content)[:_MAX_CONTENT_LEN]
+                if legacy
+                else result.content
             )
 
         # Check if tool reported an error

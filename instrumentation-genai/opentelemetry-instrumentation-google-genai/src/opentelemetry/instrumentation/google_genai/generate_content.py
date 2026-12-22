@@ -81,11 +81,6 @@ from .message import (
 from .otel_wrapper import OTelWrapper
 from .tool_call_wrapper import wrapped as wrapped_tool
 
-try:
-    from opentelemetry.util.genai.content import limit_content_attributes
-except ImportError:  # Upstream GenAI Util
-    limit_content_attributes = None
-
 _is_mcp_imported = False
 if typing.TYPE_CHECKING:
     from mcp import ClientSession as McpClientSession
@@ -723,13 +718,12 @@ class _GenerateContentInstrumentationHelper:
             ContentCapturingMode.SPAN_ONLY,
             ContentCapturingMode.SPAN_AND_EVENT,
         ]:
-            span_content = {
-                k: gen_ai_json_dumps(v)
-                for k, v in completion_details_attributes.items()
-            }
-            if limit_content_attributes:
-                limit_content_attributes(span_content)
-            span.set_attributes(span_content)
+            span.set_attributes(
+                {
+                    k: gen_ai_json_dumps(v)
+                    for k, v in completion_details_attributes.items()
+                }
+            )
             # request attributes were already set on the span..
         else:
             span.set_attributes(

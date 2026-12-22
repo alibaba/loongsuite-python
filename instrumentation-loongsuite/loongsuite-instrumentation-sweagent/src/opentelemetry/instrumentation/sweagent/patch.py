@@ -24,7 +24,6 @@ from dataclasses import dataclass
 from typing import Any
 
 from opentelemetry.util.genai import hook_advice
-from opentelemetry.util.genai.content import message_text
 from opentelemetry.util.genai.extended_handler import ExtendedTelemetryHandler
 from opentelemetry.util.genai.extended_types import (
     EntryInvocation,
@@ -186,7 +185,7 @@ def _problem_statement_id_and_text(
         text = problem_statement.get_problem_statement()  # type: ignore[attr-defined]
     except Exception:  # pragma: no cover
         logger.debug("Could not read problem statement text", exc_info=True)
-    return instance_id, message_text(text or "", _truncate)
+    return instance_id, _truncate(text or "")
 
 
 def _build_agent_run_summary(info: Any, trajectory: Any) -> str:

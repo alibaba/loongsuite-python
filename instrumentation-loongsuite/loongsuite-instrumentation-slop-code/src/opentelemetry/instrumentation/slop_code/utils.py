@@ -17,10 +17,6 @@
 from typing import Any, Optional
 
 from opentelemetry.trace import Span
-from opentelemetry.util.genai.content import (
-    get_content_length_limit,
-    set_content_attribute,
-)
 
 SYSTEM_NAME = "slop-code"
 MAX_ATTR_LEN = 1024
@@ -50,12 +46,6 @@ def safe_get_nested(obj: Any, *attrs: str, default: Any = None) -> Any:
 def set_optional_attr(span: Span, key: str, value: Optional[Any]) -> None:
     """Set a span attribute only if value is not None."""
     if value is not None:
-        if (
-            key in ("gen_ai.output.messages", "output.value")
-            and get_content_length_limit() is not None
-        ):
-            set_content_attribute(span, key, value)
-            return
         if isinstance(value, str) and len(value) > MAX_ATTR_LEN:
             value = value[:MAX_ATTR_LEN]
         span.set_attribute(key, value)
@@ -72,8 +62,7 @@ def json_dumps_attr(value: Any) -> str:
     """Serialize a value as JSON for ARMS GenAI string attributes."""
     import json
 
-    text = json.dumps(value, ensure_ascii=False, default=str)
-    return truncate_text(text) if get_content_length_limit() is None else text
+    return truncate_text(json.dumps(value, ensure_ascii=False, default=str))
 
 
 def genai_messages(messages: Any) -> str:

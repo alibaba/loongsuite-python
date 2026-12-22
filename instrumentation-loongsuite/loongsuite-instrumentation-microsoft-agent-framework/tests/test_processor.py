@@ -54,7 +54,6 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
     InMemorySpanExporter,
 )
 from opentelemetry.trace import SpanKind, StatusCode
-from opentelemetry.util.genai.content import get_content_length_limit
 
 
 def _setup():
@@ -324,31 +323,24 @@ def test_finish_reasons_json_string_normalized_to_array():
     ]
 
 
-def _agent_output_attrs():
-    _, tracer, exporter, _ = _setup()
-    part = {"type": "text", "content": "done"}
-    messages = [{"role": "assistant", "parts": [part]}]
+def test_output_messages_finish_reason_added_for_agent_span():
+    tp, tracer, exporter, _ = _setup()
     with tracer.start_as_current_span("invoke_agent planner") as span:
         _mark_maf_span(span)
         span.set_attribute(GEN_AI_OPERATION_NAME, GenAIOperation.INVOKE_AGENT)
-        span.set_attribute("gen_ai.output.messages", json.dumps(messages))
+        span.set_attribute(
+            "gen_ai.output.messages",
+            json.dumps(
+                [
+                    {
+                        "role": "assistant",
+                        "parts": [{"type": "text", "content": "done"}],
+                    }
+                ]
+            ),
+        )
     [exported] = _flush(exporter)
-    return exported.attributes
-
-
-def test_span_content_limit_after_message_normalization(monkeypatch, request):
-    monkeypatch.setenv(
-        "OTEL_INSTRUMENTATION_GENAI_MESSAGE_CONTENT_MAX_LENGTH", "8"
-    )
-    get_content_length_limit.cache_clear()
-    request.addfinalizer(get_content_length_limit.cache_clear)
-    attrs = _agent_output_attrs()
-    assert "gen_ai.output.messages" not in attrs
-    assert attrs["loongsuite.output.messages.limit_action"] == "omitted"
-
-
-def test_output_messages_finish_reason_added_for_agent_span():
-    messages = json.loads(_agent_output_attrs()["gen_ai.output.messages"])
+    messages = json.loads(exported.attributes["gen_ai.output.messages"])
     assert messages[0]["finish_reason"] == "stop"
 
 

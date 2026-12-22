@@ -24,7 +24,6 @@ import json
 import logging
 from typing import Any, List, Optional
 
-from opentelemetry.util.genai.content import message_text
 from opentelemetry.util.genai.types import (
     FunctionToolDefinition,
     InputMessage,
@@ -38,13 +37,7 @@ from opentelemetry.util.genai.types import (
 
 logger = logging.getLogger(__name__)
 
-
-def _legacy_text(value: str) -> str:
-    return value[:4096]
-
-
-def _message_text(value: Any) -> str:
-    return message_text(str(value), _legacy_text)
+_MAX_CONTENT_LEN = 4096
 
 
 def _convert_vita_messages_to_input(messages: Any) -> List[InputMessage]:
@@ -72,12 +65,12 @@ def _convert_vita_messages_to_input(messages: Any) -> List[InputMessage]:
                     parts.append(
                         ToolCallResponse(
                             id=msg_id,
-                            response=_message_text(content),
+                            response=str(content)[:_MAX_CONTENT_LEN],
                         )
                     )
             else:
                 if content:
-                    parts.append(Text(content=_message_text(content)))
+                    parts.append(Text(content=str(content)[:_MAX_CONTENT_LEN]))
                 if tool_calls:
                     for tc in tool_calls:
                         tc_args = getattr(tc, "arguments", {})
@@ -112,7 +105,7 @@ def _convert_vita_assistant_to_output(msg: Any) -> List[OutputMessage]:
     tool_calls = getattr(msg, "tool_calls", None)
 
     if content:
-        parts.append(Text(content=_message_text(content)))
+        parts.append(Text(content=str(content)[:_MAX_CONTENT_LEN]))
     if tool_calls:
         for tc in tool_calls:
             tc_args = getattr(tc, "arguments", {})

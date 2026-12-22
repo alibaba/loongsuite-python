@@ -40,21 +40,6 @@ from opentelemetry.instrumentation.mcp.utils import (
     _parse_max_attribute_length,
     _safe_json_dumps,
 )
-from opentelemetry.util.genai.content import get_content_length_limit
-
-
-def test_output_limit_omits_json(monkeypatch, request):
-    monkeypatch.setenv(
-        "OTEL_INSTRUMENTATION_GENAI_MESSAGE_CONTENT_MAX_LENGTH", "5"
-    )
-    get_content_length_limit.cache_clear()
-    request.addfinalizer(get_content_length_limit.cache_clear)
-    attrs, error = RequestHandler(
-        "tools/call", None, None
-    )._get_output_attributes({"ok": True})
-    assert error is None
-    assert "output.value" not in attrs
-    assert attrs["loongsuite.output.value.limit_action"] == "omitted"
 
 
 def test_safe_json_dumps():

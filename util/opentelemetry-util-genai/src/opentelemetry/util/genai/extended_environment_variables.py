@@ -18,8 +18,9 @@ OTEL_INSTRUMENTATION_GENAI_MESSAGE_CONTENT_MAX_LENGTH = (
 """
 .. envvar:: OTEL_INSTRUMENTATION_GENAI_MESSAGE_CONTENT_MAX_LENGTH
 
-Maximum characters per captured span content attribute. A positive integer
-limits each value independently. Use ``unlimited`` to disable LoongSuite limits.
+Maximum characters per captured tool argument or result attribute on spans.
+A positive integer limits each value independently.
+Use ``unlimited`` to disable LoongSuite limits.
 Unset or empty preserves each instrumentation's behavior. Invalid values warn
 once and fall back to that behavior. This setting does not enable capture.
 """

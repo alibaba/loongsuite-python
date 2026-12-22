@@ -55,11 +55,6 @@ from opentelemetry.util.genai.types import (
 )
 from opentelemetry.util.genai.utils import gen_ai_json_dumps
 
-try:
-    from opentelemetry.util.genai.content import limit_content_attributes
-except ImportError:  # Upstream GenAI Util
-    limit_content_attributes = None
-
 if TYPE_CHECKING:
     from google.cloud.aiplatform_v1.services.prediction_service import client
     from google.cloud.aiplatform_v1.types import (
@@ -237,13 +232,12 @@ class MethodWrappers:
                         ContentCapturingMode.SPAN_AND_EVENT,
                         ContentCapturingMode.SPAN_ONLY,
                     ):
-                        span_content = {
-                            k: gen_ai_json_dumps(v)
-                            for k, v in content_attributes.items()
-                        }
-                        if limit_content_attributes:
-                            limit_content_attributes(span_content)
-                        span.set_attributes(span_content)
+                        span.set_attributes(
+                            {
+                                k: gen_ai_json_dumps(v)
+                                for k, v in content_attributes.items()
+                            }
+                        )
                 if capture_content in (
                     ContentCapturingMode.SPAN_AND_EVENT,
                     ContentCapturingMode.EVENT_ONLY,

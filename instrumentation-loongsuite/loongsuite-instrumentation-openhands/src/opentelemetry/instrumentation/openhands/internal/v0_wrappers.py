@@ -186,15 +186,15 @@ def _set_io(
     mime: str = "application/json",
 ) -> None:
     if input_value:
-        set_content_attribute(span, INPUT_VALUE, input_value)
+        span.set_attribute(INPUT_VALUE, input_value)
         span.set_attribute(INPUT_MIME, mime)
     if output_value:
-        set_content_attribute(span, OUTPUT_VALUE, output_value)
+        span.set_attribute(OUTPUT_VALUE, output_value)
         span.set_attribute(OUTPUT_MIME, mime)
     if input_messages:
-        set_content_attribute(span, GEN_AI_INPUT_MESSAGES, input_messages)
+        span.set_attribute(GEN_AI_INPUT_MESSAGES, input_messages)
     if output_messages:
-        set_content_attribute(span, GEN_AI_OUTPUT_MESSAGES, output_messages)
+        span.set_attribute(GEN_AI_OUTPUT_MESSAGES, output_messages)
 
 
 def _extract_model_from_config(config: Any) -> str:
@@ -1944,9 +1944,7 @@ def _capture_agent_io_attributes(
         if sys_instr:
             payload = to_json_str(sys_instr)
             if payload:
-                set_content_attribute(
-                    span, GEN_AI_SYSTEM_INSTRUCTIONS, payload
-                )
+                span.set_attribute(GEN_AI_SYSTEM_INSTRUCTIONS, payload)
     except Exception:
         pass
     try:
@@ -1956,14 +1954,12 @@ def _capture_agent_io_attributes(
             if input_msgs:
                 payload = to_json_str(input_msgs)
                 if payload:
-                    set_content_attribute(span, GEN_AI_INPUT_MESSAGES, payload)
+                    span.set_attribute(GEN_AI_INPUT_MESSAGES, payload)
             output_msgs = _history_to_output_messages_schema(history)
             if output_msgs:
                 payload = to_json_str(output_msgs)
                 if payload:
-                    set_content_attribute(
-                        span, GEN_AI_OUTPUT_MESSAGES, payload
-                    )
+                    span.set_attribute(GEN_AI_OUTPUT_MESSAGES, payload)
     except Exception:
         pass
 

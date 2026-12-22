@@ -13,10 +13,8 @@
 # limitations under the License.
 
 import json
-import os
 import unittest
-from contextlib import contextmanager
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 from opentelemetry.instrumentation.dify.handler._plugin_llm_handler import (
     PluginEmbeddingHandler,
@@ -24,7 +22,6 @@ from opentelemetry.instrumentation.dify.handler._plugin_llm_handler import (
     PluginRerankHandler,
 )
 from opentelemetry.instrumentation.dify.semconv import GEN_AI_OUTPUT_MESSAGES
-from opentelemetry.util.genai.content import get_content_length_limit
 
 
 class TestPluginLLMHandler(unittest.TestCase):
@@ -123,43 +120,6 @@ class TestPluginLLMHandler(unittest.TestCase):
         self.assertEqual(messages[1]["role"], "tool")
         self.assertEqual(messages[1]["parts"][0]["type"], "tool_call_response")
         self.assertEqual(messages[1]["parts"][0]["id"], "tool_123")
-
-    @contextmanager
-    def _content_limit(self, limit):
-        with patch.dict(
-            os.environ,
-            OTEL_INSTRUMENTATION_GENAI_MESSAGE_CONTENT_MAX_LENGTH=limit,
-        ):
-            get_content_length_limit.cache_clear()
-            try:
-                yield
-            finally:
-                get_content_length_limit.cache_clear()
-
-    def test_unlimited_tool_history(self):
-        message = MagicMock()
-        message.role.value = "tool"
-        message.tool_call_id = "id"
-        message.content = "x" * 5000
-        with self._content_limit("unlimited"):
-            attrs, _ = self.handler.extract_input_attributes(
-                {"prompt_messages": [message]}
-            )
-        history = json.loads(attrs["gen_ai.input.messages"])
-        self.assertEqual(history[0]["parts"][0]["result"], message.content)
-
-    def test_stream_buffer_is_independent_of_span_limit(self):
-        chunk = MagicMock()
-        chunk.delta.message.content = "y" * 1000
-        for limit in ("", "32", "unlimited"):
-            with self.subTest(limit=limit), self._content_limit(limit):
-                content, size = "", 0
-                for _ in range(100):
-                    content, size = self.handler.append_chunk_content(
-                        chunk, content, size
-                    )
-                self.assertEqual(size, self.handler.MAX_CONTENT_LEN)
-                self.assertEqual(len(content), size)
 
     def test_append_chunk_content_within_limit(self):
         """测试 append_chunk_content 方法，在长度限制内"""

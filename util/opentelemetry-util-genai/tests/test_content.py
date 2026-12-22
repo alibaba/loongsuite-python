@@ -17,8 +17,8 @@ import pytest
 from opentelemetry.util.genai import utils
 from opentelemetry.util.genai.content import (
     content_attributes,
+    content_updates,
     get_content_length_limit,
-    limit_content_attributes,
 )
 from opentelemetry.util.genai.environment_variables import (
     OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT as CAPTURE,
@@ -29,14 +29,7 @@ from opentelemetry.util.genai.extended_environment_variables import (
 from opentelemetry.util.genai.extended_span_utils import (
     _get_tool_call_data_attributes,
 )
-from opentelemetry.util.genai.span_utils import (
-    _get_llm_messages_attributes_for_span,
-)
-from opentelemetry.util.genai.types import (
-    ContentCapturingMode,
-    InputMessage,
-    Text,
-)
+from opentelemetry.util.genai.types import ContentCapturingMode
 from opentelemetry.util.genai.utils import is_experimental_mode
 
 
@@ -82,11 +75,7 @@ def test_runtime_capture_policy_overrides_environment(monkeypatch, enabled):
     monkeypatch.setattr(utils, "is_experimental_mode", lambda: True)
     monkeypatch.setattr(utils, "get_content_capturing_mode", lambda: mode)
 
-    messages = _get_llm_messages_attributes_for_span(
-        [InputMessage(role="user", parts=[Text("hi")])], []
-    )
     tool = _get_tool_call_data_attributes("args", "result")
-    assert ("gen_ai.input.messages" in messages) is enabled
     assert ("gen_ai.tool.call.arguments" in tool) is enabled
     assert ("gen_ai.tool.call.result" in tool) is enabled
 
@@ -114,28 +103,40 @@ def test_cyclic_tool_argument_does_not_drop_result(monkeypatch):
     }
 
 
-def test_character_limit_only_applies_to_content(monkeypatch):
+def test_only_tool_fields_are_limited(monkeypatch):
     monkeypatch.setenv(LENGTH, "3")
+    key = "gen_ai.tool.call.arguments"
     text = "工具🐍"
-    assert content_attributes("input.value", text) == {"input.value": text}
-    assert limit_content_attributes(
-        {"input.value": text + "!", "gen_ai.tool.name": "long_name"}
-    ) == {
-        "input.value": text,
-        "loongsuite.input.value.limit_action": "truncated",
-        "loongsuite.input.value.original_length": 4,
+    assert content_attributes(key, text) == {key: text}
+    attrs = {
+        key: text + "!",
         "gen_ai.tool.name": "long_name",
+        "gen_ai.input.messages": "long input",
+        "gen_ai.output.messages": "long output",
+        "gen_ai.system_instructions": "instructions",
+        "input.value": "query",
+        "output.value": "reply",
+    }
+    assert content_attributes("input.value", "query") == {
+        "input.value": "query"
+    }
+    assert dict(content_updates(attrs)) == {
+        key: {
+            key: text,
+            "loongsuite.tool.call.arguments.limit_action": "truncated",
+            "loongsuite.tool.call.arguments.original_length": 4,
+        }
     }
 
 
 def test_compaction_preserves_json_tokens(monkeypatch):
     monkeypatch.setenv(LENGTH, "29")
     value = '{"price": 123456789012345.6789}'
-    assert content_attributes("output.value", value) == {
-        "loongsuite.output.value.limit_action": "omitted",
-        "loongsuite.output.value.original_length": len(value),
+    assert content_attributes("gen_ai.tool.call.result", value) == {
+        "loongsuite.tool.call.result.limit_action": "omitted",
+        "loongsuite.tool.call.result.original_length": len(value),
     }
     compact = r'{"a":"a  \" b","a":1.20e+30}'
-    assert content_attributes("output.value", "   " + compact + "   ") == {
-        "output.value": compact
-    }
+    assert content_attributes(
+        "gen_ai.tool.call.result", "   " + compact + "   "
+    ) == {"gen_ai.tool.call.result": compact}

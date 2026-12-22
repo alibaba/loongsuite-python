@@ -31,11 +31,6 @@ from opentelemetry.trace import (
 )
 from opentelemetry.trace.propagation import set_span_in_context
 from opentelemetry.trace.status import Status, StatusCode
-from opentelemetry.util.genai.content import (
-    captures_span_content,
-    content_attributes,
-    event_fields,
-)
 from opentelemetry.util.genai.extended_semconv import (
     gen_ai_extended_attributes as GenAIExtended,  # LoongSuite Extension
 )
@@ -47,7 +42,6 @@ from opentelemetry.util.genai.extended_semconv.gen_ai_extended_attributes import
     GEN_AI_USAGE_TOTAL_TOKENS,  # LoongSuite Extension
     GenAiSpanKindValues,  # LoongSuite Extension
 )
-from opentelemetry.util.genai.extended_types import InvokeAgentInvocation
 from opentelemetry.util.genai.types import (
     Error,
     FunctionToolDefinition,
@@ -55,6 +49,7 @@ from opentelemetry.util.genai.types import (
     LLMInvocation,
     MessagePart,
     OutputMessage,
+    ToolDefinition,
 )
 from opentelemetry.util.genai.utils import (
     ContentCapturingMode,
@@ -96,34 +91,12 @@ def _get_llm_span_name(invocation: LLMInvocation) -> str:
     return f"{invocation.operation_name} {invocation.request_model}".strip()
 
 
-def _message_payloads(
-    inputs: list[InputMessage],
-    outputs: list[OutputMessage],
-    system: list[MessagePart] | None,
-    *,
-    event: bool = False,
-) -> dict[str, list[dict[str, Any]]]:
-    """Build independent copies for the span or event being written."""
-
-    def serialize(message: Any) -> dict[str, Any]:
-        data = asdict(message, dict_factory=event_fields if event else dict)
-        if (
-            isinstance(message, OutputMessage)
-            and message.finish_reason is None
-        ):
-            # A consumer may close a stream before the provider reports a reason.
-            del data["finish_reason"]
-        return data
-
-    return {
-        key: [serialize(m) for m in messages]
-        for key, messages in (
-            (GenAI.GEN_AI_INPUT_MESSAGES, inputs),
-            (GenAI.GEN_AI_OUTPUT_MESSAGES, outputs),
-            (GenAI.GEN_AI_SYSTEM_INSTRUCTIONS, system),
-        )
-        if messages
-    }
+def _output_message_dict(message: OutputMessage) -> dict[str, Any]:
+    fields = asdict(message)
+    if message.finish_reason is None:
+        # A consumer may close a stream before the provider reports a reason.
+        del fields["finish_reason"]
+    return fields
 
 
 def _get_llm_messages_attributes_for_span(
@@ -131,67 +104,146 @@ def _get_llm_messages_attributes_for_span(
     output_messages: list[OutputMessage],
     system_instruction: list[MessagePart] | None = None,
 ) -> dict[str, Any]:
-    """Serialize each captured span attribute independently."""
-    if not captures_span_content():
+    """Get message attributes formatted for span (JSON string format).
+
+    Returns empty dict if not in experimental mode or content capturing is disabled.
+    """
+    if not is_experimental_mode() or get_content_capturing_mode() not in (
+        ContentCapturingMode.SPAN_ONLY,
+        ContentCapturingMode.SPAN_AND_EVENT,
+    ):
         return {}
-    payloads = _message_payloads(
-        input_messages, output_messages, system_instruction
-    )
-    attributes: dict[str, Any] = {}
-    for key, messages in payloads.items():
-        attributes.update(
-            content_attributes(
-                key, gen_ai_json_dumps(messages), compact_json=True
+
+    optional_attrs = (
+        (
+            GenAI.GEN_AI_INPUT_MESSAGES,
+            gen_ai_json_dumps([asdict(m) for m in input_messages])
+            if input_messages
+            else None,
+        ),
+        (
+            GenAI.GEN_AI_OUTPUT_MESSAGES,
+            gen_ai_json_dumps(
+                [_output_message_dict(m) for m in output_messages]
             )
-        )
-    return attributes
+            if output_messages
+            else None,
+        ),
+        (
+            GenAI.GEN_AI_SYSTEM_INSTRUCTIONS,
+            gen_ai_json_dumps([asdict(p) for p in system_instruction])
+            if system_instruction
+            else None,
+        ),
+    )
+
+    return {key: value for key, value in optional_attrs if value is not None}
 
 
-def _event_messages(
-    invocation: LLMInvocation | InvokeAgentInvocation,
+def _get_llm_messages_attributes_for_event(
+    input_messages: list[InputMessage],
+    output_messages: list[OutputMessage],
+    system_instruction: list[MessagePart] | None = None,
 ) -> dict[str, Any]:
-    """Apply the adapter's legacy text policy only to the event copy."""
-    if not is_experimental_mode():
-        return {}
-    mode = get_content_capturing_mode()
-    if mode not in (
+    """Get message attributes formatted for event (structured format).
+
+    Returns empty dict if not in experimental mode or content capturing is disabled.
+    """
+    if not is_experimental_mode() or get_content_capturing_mode() not in (
         ContentCapturingMode.EVENT_ONLY,
         ContentCapturingMode.SPAN_AND_EVENT,
     ):
         return {}
-    payloads = _message_payloads(
-        invocation.input_messages,
-        invocation.output_messages,
-        invocation.system_instruction,
-        event=True,
+
+    optional_attrs = (
+        (
+            GenAI.GEN_AI_INPUT_MESSAGES,
+            [asdict(m) for m in input_messages] if input_messages else None,
+        ),
+        (
+            GenAI.GEN_AI_OUTPUT_MESSAGES,
+            [_output_message_dict(m) for m in output_messages]
+            if output_messages
+            else None,
+        ),
+        (
+            GenAI.GEN_AI_SYSTEM_INSTRUCTIONS,
+            [asdict(p) for p in system_instruction]
+            if system_instruction
+            else None,
+        ),
     )
-    if isinstance(invocation, LLMInvocation) and invocation.tool_definitions:
-        payloads[GenAIExtended.GEN_AI_TOOL_DEFINITIONS] = [
-            asdict(tool) for tool in invocation.tool_definitions
-        ]
-    return payloads
+
+    return {key: value for key, value in optional_attrs if value is not None}
 
 
-def _span_content(
-    invocation: LLMInvocation | InvokeAgentInvocation,
+# LoongSuite Extension
+
+
+def _get_tool_definitions_for_span(
+    tool_definitions: list[ToolDefinition] | None = None,
 ) -> dict[str, Any]:
-    """LLM and agent spans share the same message and tool definition policy."""
-    attrs = _get_llm_messages_attributes_for_span(
-        invocation.input_messages,
-        invocation.output_messages,
-        invocation.system_instruction,
+    """Get tool definitions formatted for span (JSON string format).
+
+    Returns empty dict if not in experimental mode or content capturing is disabled.
+    """
+    attributes: dict[str, Any] = {}
+    if not is_experimental_mode():
+        return attributes
+
+    if not tool_definitions:
+        return attributes
+
+    tool_defs_dicts: list[dict[str, Any]] = []
+    # Even not in SPAN_ONLY or SPAN_AND_EVENT mode, we still record the tool definitions with required properties.
+    should_record_full = get_content_capturing_mode() in (
+        ContentCapturingMode.SPAN_ONLY,
+        ContentCapturingMode.SPAN_AND_EVENT,
     )
-    if invocation.tool_definitions and is_experimental_mode():
-        # Function names and types remain visible when body capture is off.
-        full = captures_span_content()
-        tools = [
-            {"name": tool.name, "type": tool.type}
-            if not full and isinstance(tool, FunctionToolDefinition)
-            else asdict(tool)
-            for tool in invocation.tool_definitions
-        ]
-        attrs[GenAIExtended.GEN_AI_TOOL_DEFINITIONS] = gen_ai_json_dumps(tools)
-    return attrs
+
+    for tool_def in tool_definitions:
+        if isinstance(tool_def, FunctionToolDefinition):
+            if should_record_full:
+                tool_defs_dicts.append(asdict(tool_def))
+            else:
+                tool_defs_dicts.append(
+                    {
+                        "name": tool_def.name,
+                        "type": tool_def.type,
+                    }
+                )
+        else:
+            # Fallback: record full tool definition
+            tool_defs_dicts.append(asdict(tool_def))
+
+    if tool_defs_dicts:
+        attributes[GenAIExtended.GEN_AI_TOOL_DEFINITIONS] = gen_ai_json_dumps(
+            tool_defs_dicts
+        )
+    return attributes
+
+
+def _get_tool_definitions_for_event(
+    tool_definitions: list[ToolDefinition] | None = None,
+) -> dict[str, Any]:
+    """Get tool definitions formatted for event (structured format).
+
+    Returns empty dict if not in experimental mode or content capturing is disabled.
+    """
+    attributes: dict[str, Any] = {}
+    if not is_experimental_mode() or get_content_capturing_mode() not in (
+        ContentCapturingMode.EVENT_ONLY,
+        ContentCapturingMode.SPAN_AND_EVENT,
+    ):
+        return attributes
+
+    if not tool_definitions:
+        return attributes
+
+    attributes[GenAIExtended.GEN_AI_TOOL_DEFINITIONS] = [
+        asdict(tool_def) for tool_def in tool_definitions
+    ]
+    return attributes
 
 
 def _maybe_emit_llm_event(
@@ -217,7 +269,16 @@ def _maybe_emit_llm_event(
     attributes.update(_get_llm_common_attributes(invocation))
     attributes.update(_get_llm_request_attributes(invocation))
     attributes.update(_get_llm_response_attributes(invocation))
-    attributes.update(_event_messages(invocation))
+    attributes.update(
+        _get_llm_messages_attributes_for_event(
+            invocation.input_messages,
+            invocation.output_messages,
+            invocation.system_instruction,
+        )
+    )
+    attributes.update(
+        _get_tool_definitions_for_event(invocation.tool_definitions)
+    )  # LoongSuite Extension
 
     # Add error.type if operation ended in error
     if error is not None:
@@ -237,9 +298,6 @@ def _apply_llm_finish_attributes(
     span: Span, invocation: LLMInvocation
 ) -> None:
     """Apply attributes/messages common to finish() paths."""
-    if not span.is_recording():
-        return
-
     # Update span name
     span.update_name(_get_llm_span_name(invocation))
 
@@ -248,7 +306,16 @@ def _apply_llm_finish_attributes(
     attributes.update(_get_llm_common_attributes(invocation))
     attributes.update(_get_llm_request_attributes(invocation))
     attributes.update(_get_llm_response_attributes(invocation))
-    attributes.update(_span_content(invocation))
+    attributes.update(
+        _get_llm_messages_attributes_for_span(
+            invocation.input_messages,
+            invocation.output_messages,
+            invocation.system_instruction,
+        )
+    )
+    attributes.update(
+        _get_tool_definitions_for_span(invocation.tool_definitions)
+    )  # LoongSuite Extension
     attributes.update(invocation.attributes)
 
     # Set all attributes on the span

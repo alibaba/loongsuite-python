@@ -76,7 +76,6 @@ from opentelemetry.trace import (
 from opentelemetry.util.genai.content import (
     content_attributes,
     get_content_length_limit,
-    limit_content_attributes,
 )
 
 logger = logging.getLogger(__name__)
@@ -105,23 +104,10 @@ def _text_value(value: Any) -> str:
         return str(value)
 
 
-def _local_limit() -> int:
-    # The common policy replaces only the implicit 4096 default.
-    return _int_env("ALGOTUNE_OTEL_MAX_CONTENT_LENGTH", "0")
-
-
-def _message_text(value: Any) -> str:
-    text = _text_value(value)
-    if get_content_length_limit() is None:
-        return truncate(text)
-    limit = _local_limit()
-    return truncate(text, limit) if limit > 0 else text
-
-
 def _span_message(role: str, content: Any) -> dict[str, Any]:
     return {
         "role": role or "user",
-        "parts": [{"type": "text", "content": _message_text(content)}],
+        "parts": [{"type": "text", "content": truncate(_text_value(content))}],
     }
 
 
@@ -180,7 +166,7 @@ def _agent_content_attributes(instance: Any) -> dict[str, Any]:
             output_messages.append(_span_message("assistant", content))
         elif role == "system":
             system_instructions.append(
-                {"type": "text", "content": _message_text(content)}
+                {"type": "text", "content": truncate(_text_value(content))}
             )
         else:
             input_messages.append(_span_message(role, content))
@@ -193,7 +179,7 @@ def _agent_content_attributes(instance: Any) -> dict[str, Any]:
             system_instructions.append(
                 {
                     "type": "text",
-                    "content": _message_text(first.get("content")),
+                    "content": truncate(_text_value(first.get("content"))),
                 }
             )
 
@@ -212,7 +198,12 @@ def _agent_content_attributes(instance: Any) -> dict[str, Any]:
         output_payload, ensure_ascii=False, default=str
     )
     if output_payload:
-        attrs["output.value"] = output_payload[-1]["parts"][0]["content"]
+        try:
+            attrs["output.value"] = truncate(
+                _text_value(output_payload[-1]["parts"][0].get("content", ""))
+            )
+        except Exception:  # noqa: BLE001
+            pass
 
     if input_messages:
         attrs["gen_ai.input.messages"] = json.dumps(
@@ -226,7 +217,7 @@ def _agent_content_attributes(instance: Any) -> dict[str, Any]:
         attrs["gen_ai.tool.definitions"] = json.dumps(
             tool_definitions, ensure_ascii=False, default=str
         )
-    return limit_content_attributes(attrs)
+    return attrs
 
 
 def _publish_agent_content_attributes(instance: Any, *spans: Span) -> None:
@@ -243,32 +234,19 @@ def _publish_agent_content_attributes(instance: Any, *spans: Span) -> None:
 
 def _task_json_value(value: Any) -> str:
     try:
-        text = json.dumps(value, ensure_ascii=False, default=str)
+        return truncate(json.dumps(value, ensure_ascii=False, default=str))
     except Exception:  # noqa: BLE001
-        text = str(value)
-    return truncate(text) if get_content_length_limit() is None else text
-
-
-def _set_content(span: Span, key: str, value: Any) -> None:
-    if key in ("input.value", "output.value"):
-        text = _task_json_value(value)
-    elif get_content_length_limit() is None:
-        text = truncate(value)
-    else:
-        text = _text_value(value)
-    span.set_attributes(
-        content_attributes(key, text, local_limit=_local_limit())
-    )
+        return truncate(str(value))
 
 
 def _set_task_input(span: Span, value: Any) -> None:
     span.set_attribute("input.mime_type", "application/json")
-    _set_content(span, "input.value", value)
+    span.set_attribute("input.value", _task_json_value(value))
 
 
 def _set_task_output(span: Span, value: Any) -> None:
     span.set_attribute("output.mime_type", "application/json")
-    _set_content(span, "output.value", value)
+    span.set_attribute("output.value", _task_json_value(value))
 
 
 # ---------------------------------------------------------------------------
@@ -676,6 +654,17 @@ def _extract_command_name(result: Any) -> str:
 # ---------------------------------------------------------------------------
 
 
+def _set_tool_content(span: Span, key: str, value: Any) -> None:
+    if get_content_length_limit() is None:
+        span.set_attribute(key, truncate(value))
+        return
+    # An explicit local cap still applies when the shared limit is unlimited.
+    local = _int_env("ALGOTUNE_OTEL_MAX_CONTENT_LENGTH", "0")
+    span.set_attributes(
+        content_attributes(key, _text_value(value), local_limit=local)
+    )
+
+
 class HandleCommandWrapper:
     """TOOL span around ``CommandHandlers.handle_command``."""
 
@@ -720,7 +709,7 @@ class HandleCommandWrapper:
                 and cmd_args is not None
             ):
                 try:
-                    _set_content(
+                    _set_tool_content(
                         span,
                         GenAI.GEN_AI_TOOL_CALL_ARGUMENTS,
                         json.dumps(cmd_args, default=str),
@@ -744,7 +733,7 @@ class HandleCommandWrapper:
                 if OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT:
                     msg = result.get("message")
                     if msg:
-                        _set_content(
+                        _set_tool_content(
                             span,
                             GenAI.GEN_AI_TOOL_CALL_RESULT,
                             msg,
@@ -1352,10 +1341,8 @@ class TogetherModelQueryWrapper:
                     if OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT:
                         msg = result.get("message")
                         if msg:
-                            _set_content(
-                                span,
-                                GenAI.GEN_AI_OUTPUT_MESSAGES,
-                                msg,
+                            span.set_attribute(
+                                GenAI.GEN_AI_OUTPUT_MESSAGES, truncate(msg)
                             )
                 return result
             finally:

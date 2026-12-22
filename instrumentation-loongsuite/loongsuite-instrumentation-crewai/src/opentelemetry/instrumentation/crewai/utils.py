@@ -24,7 +24,6 @@ from opentelemetry.semconv._incubating.attributes import (
     gen_ai_attributes as GenAI,
 )
 from opentelemetry.trace import Span
-from opentelemetry.util.genai.content import set_content_attribute
 from opentelemetry.util.genai.extended_types import (
     EntryInvocation,
     ExecuteToolInvocation,
@@ -665,22 +664,19 @@ class GenAIHookHelper:
 
         if should_capture_span:
             if inputs:
-                set_content_attribute(
-                    span,
+                span.set_attribute(
                     GenAI.GEN_AI_INPUT_MESSAGES,
                     gen_ai_json_dumps([dataclasses.asdict(i) for i in inputs]),
                 )
             if outputs:
-                set_content_attribute(
-                    span,
+                span.set_attribute(
                     GenAI.GEN_AI_OUTPUT_MESSAGES,
                     gen_ai_json_dumps(
                         [dataclasses.asdict(o) for o in outputs]
                     ),
                 )
             if system_instructions:
-                set_content_attribute(
-                    span,
+                span.set_attribute(
                     GenAI.GEN_AI_SYSTEM_INSTRUCTIONS,
                     gen_ai_json_dumps(
                         [dataclasses.asdict(i) for i in system_instructions]

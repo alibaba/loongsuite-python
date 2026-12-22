@@ -85,9 +85,9 @@ from opentelemetry.util.genai.extended_types import (
     RetrievalInvocation,
 )
 from opentelemetry.util.genai.span_utils import (
-    _event_messages,
+    _get_llm_messages_attributes_for_event,
     _get_llm_messages_attributes_for_span,
-    _span_content,
+    _get_tool_definitions_for_span,
 )
 from opentelemetry.util.genai.types import Error
 from opentelemetry.util.genai.utils import (
@@ -504,9 +504,6 @@ def _apply_execute_tool_finish_attributes(
     span: Span, invocation: ExecuteToolInvocation
 ) -> None:
     """Apply attributes for execute_tool operations."""
-    if not span.is_recording():
-        return
-
     span.update_name(
         f"{GenAI.GenAiOperationNameValues.EXECUTE_TOOL.value} {invocation.tool_name}".strip()
     )
@@ -573,7 +570,14 @@ def _maybe_emit_invoke_agent_event(
     attributes.update(_get_invoke_agent_request_attributes(invocation))
     attributes.update(_get_invoke_agent_response_attributes(invocation))
 
-    attributes.update(_event_messages(invocation))
+    # Messages (structured format for events)
+    attributes.update(
+        _get_llm_messages_attributes_for_event(
+            invocation.input_messages,
+            invocation.output_messages,
+            invocation.system_instruction,
+        )
+    )
 
     # Add error.type if operation ended in error
     if error is not None:
@@ -593,9 +597,6 @@ def _apply_invoke_agent_finish_attributes(
     span: Span, invocation: InvokeAgentInvocation
 ) -> None:
     """Apply attributes for invoke_agent operations."""
-    if not span.is_recording():
-        return
-
     # Update span name
     span.update_name(_get_invoke_agent_span_name(invocation))
 
@@ -606,7 +607,21 @@ def _apply_invoke_agent_finish_attributes(
     attributes.update(_get_invoke_agent_response_attributes(invocation))
     attributes.update(_get_invoke_agent_additional_span_attributes(invocation))
 
-    attributes.update(_span_content(invocation))
+    # Messages and system instruction (controlled by content capturing mode)
+    attributes.update(
+        _get_llm_messages_attributes_for_span(
+            invocation.input_messages,
+            invocation.output_messages,
+            invocation.system_instruction,
+        )
+    )
+
+    # Tool definitions (controlled by content capturing mode)
+    attributes.update(
+        _get_tool_definitions_for_span(invocation.tool_definitions)
+    )
+
+    # Custom attributes
     attributes.update(invocation.attributes)
 
     # Set all attributes on the span
@@ -759,8 +774,6 @@ def _apply_entry_finish_attributes(
     span: Span, invocation: EntryInvocation
 ) -> None:
     """Apply attributes for Entry operations (LoongSuite ENTRY span kind)."""
-    if not span.is_recording():
-        return
 
     span.update_name("enter_ai_application_system")
 

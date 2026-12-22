@@ -883,17 +883,13 @@ class WorkflowNodeFinishStrategy(ProcessStrategy):
                     llm_attributes[GEN_AI_SYSTEM] = provider
 
         if process_data := getattr(event, "process_data", None):
-            set_dict_value(
-                llm_attributes,
-                GEN_AI_INPUT_MESSAGES,
-                self._get_input_messages(process_data),
+            llm_attributes[GEN_AI_INPUT_MESSAGES] = self._get_input_messages(
+                process_data
             )
 
         if outputs := getattr(event, "outputs", None):
-            set_dict_value(
-                llm_attributes,
-                GEN_AI_OUTPUT_MESSAGES,
-                self._get_output_messages(outputs),
+            llm_attributes[GEN_AI_OUTPUT_MESSAGES] = self._get_output_messages(
+                outputs
             )
 
             if usage := self._get_data(outputs, "usage", None):

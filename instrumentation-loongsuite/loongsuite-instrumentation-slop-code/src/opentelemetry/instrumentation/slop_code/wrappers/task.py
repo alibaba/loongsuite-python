@@ -13,7 +13,6 @@ from opentelemetry.instrumentation.slop_code.utils import (
 )
 from opentelemetry.semconv._incubating.attributes import gen_ai_attributes
 from opentelemetry.trace import SpanKind, Status, StatusCode
-from opentelemetry.util.genai.content import limit_content_attributes
 from opentelemetry.util.genai.extended_semconv import (
     gen_ai_extended_attributes,
 )
@@ -67,7 +66,7 @@ class _TaskRunCheckpointWrapper:
             with self._tracer.start_as_current_span(
                 name=f"run_task {checkpoint_name}",
                 kind=SpanKind.INTERNAL,
-                attributes=limit_content_attributes(task_attrs),
+                attributes=task_attrs,
             ) as task_span:
                 try:
                     result = wrapped(*args, **kwargs)
