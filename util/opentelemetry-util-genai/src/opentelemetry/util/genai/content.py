@@ -25,14 +25,11 @@ from functools import lru_cache
 from typing import Any
 
 from opentelemetry.trace import Span
+from opentelemetry.util.genai import utils
 from opentelemetry.util.genai.extended_environment_variables import (
     OTEL_INSTRUMENTATION_GENAI_MESSAGE_CONTENT_MAX_LENGTH,
 )
-from opentelemetry.util.genai.utils import (
-    ContentCapturingMode,
-    get_content_capturing_mode,
-    is_experimental_mode,
-)
+from opentelemetry.util.genai.types import ContentCapturingMode
 
 # Match quoted strings as a unit so only insignificant whitespace is removed.
 _JSON_TOKEN = re.compile(r'("(?:[^"\\]*\\.)*[^"\\]*")|[ \t\r\n]+')
@@ -72,7 +69,9 @@ def get_content_length_limit() -> int | None:
 
 
 def captures_span_content() -> bool:
-    return is_experimental_mode() and get_content_capturing_mode() in (
+    if not utils.is_experimental_mode():
+        return False
+    return utils.get_content_capturing_mode() in (
         ContentCapturingMode.SPAN_ONLY,
         ContentCapturingMode.SPAN_AND_EVENT,
     )

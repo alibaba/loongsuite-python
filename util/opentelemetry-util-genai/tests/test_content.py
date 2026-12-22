@@ -14,6 +14,7 @@
 
 import pytest
 
+from opentelemetry.util.genai import utils
 from opentelemetry.util.genai.content import (
     content_attributes,
     get_content_length_limit,
@@ -24,6 +25,14 @@ from opentelemetry.util.genai.extended_environment_variables import (
 )
 from opentelemetry.util.genai.extended_span_utils import (
     _get_tool_call_data_attributes,
+)
+from opentelemetry.util.genai.span_utils import (
+    _get_llm_messages_attributes_for_span,
+)
+from opentelemetry.util.genai.types import (
+    ContentCapturingMode,
+    InputMessage,
+    Text,
 )
 from opentelemetry.util.genai.utils import is_experimental_mode
 
@@ -55,6 +64,31 @@ def test_length_does_not_enable_capture(monkeypatch, mode):
         "OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT", mode
     )
     assert not _get_tool_call_data_attributes({"a": 1}, "result")
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_runtime_capture_policy_overrides_environment(monkeypatch, enabled):
+    monkeypatch.delenv(LENGTH, raising=False)
+    capture = "OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT"
+    if enabled:
+        monkeypatch.delenv("OTEL_SEMCONV_STABILITY_OPT_IN")
+        monkeypatch.delenv(capture, raising=False)
+        mode = ContentCapturingMode.SPAN_ONLY
+    else:
+        monkeypatch.setenv(capture, "SPAN_ONLY")
+        mode = ContentCapturingMode.NO_CONTENT
+
+    # SDKs may install their capture policy after importing the span helpers.
+    monkeypatch.setattr(utils, "is_experimental_mode", lambda: True)
+    monkeypatch.setattr(utils, "get_content_capturing_mode", lambda: mode)
+
+    messages = _get_llm_messages_attributes_for_span(
+        [InputMessage(role="user", parts=[Text("hi")])], []
+    )
+    tool = _get_tool_call_data_attributes("args", "result")
+    assert ("gen_ai.input.messages" in messages) is enabled
+    assert ("gen_ai.tool.call.arguments" in tool) is enabled
+    assert ("gen_ai.tool.call.result" in tool) is enabled
 
 
 def test_independent_limits_and_json_overhead(monkeypatch):
