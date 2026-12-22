@@ -15,6 +15,7 @@
 import json
 import os
 import unittest
+from contextlib import contextmanager
 from unittest.mock import MagicMock, patch
 
 from opentelemetry.instrumentation.dify.handler._plugin_llm_handler import (
@@ -123,36 +124,35 @@ class TestPluginLLMHandler(unittest.TestCase):
         self.assertEqual(messages[1]["parts"][0]["type"], "tool_call_response")
         self.assertEqual(messages[1]["parts"][0]["id"], "tool_123")
 
-    @patch.dict(
-        os.environ,
-        OTEL_INSTRUMENTATION_GENAI_MESSAGE_CONTENT_MAX_LENGTH="unlimited",
-    )
+    @contextmanager
+    def _content_limit(self, limit):
+        with patch.dict(
+            os.environ,
+            OTEL_INSTRUMENTATION_GENAI_MESSAGE_CONTENT_MAX_LENGTH=limit,
+        ):
+            get_content_length_limit.cache_clear()
+            try:
+                yield
+            finally:
+                get_content_length_limit.cache_clear()
+
     def test_unlimited_tool_history(self):
-        get_content_length_limit.cache_clear()
-        self.addCleanup(get_content_length_limit.cache_clear)
         message = MagicMock()
         message.role.value = "tool"
         message.tool_call_id = "id"
         message.content = "x" * 5000
-        attrs, _ = self.handler.extract_input_attributes(
-            {"prompt_messages": [message]}
-        )
+        with self._content_limit("unlimited"):
+            attrs, _ = self.handler.extract_input_attributes(
+                {"prompt_messages": [message]}
+            )
         history = json.loads(attrs["gen_ai.input.messages"])
         self.assertEqual(history[0]["parts"][0]["result"], message.content)
 
     def test_stream_buffer_is_independent_of_span_limit(self):
         chunk = MagicMock()
         chunk.delta.message.content = "y" * 1000
-        self.addCleanup(get_content_length_limit.cache_clear)
         for limit in ("", "32", "unlimited"):
-            with (
-                self.subTest(limit=limit),
-                patch.dict(
-                    os.environ,
-                    OTEL_INSTRUMENTATION_GENAI_MESSAGE_CONTENT_MAX_LENGTH=limit,
-                ),
-            ):
-                get_content_length_limit.cache_clear()
+            with self.subTest(limit=limit), self._content_limit(limit):
                 content, size = "", 0
                 for _ in range(100):
                     content, size = self.handler.append_chunk_content(

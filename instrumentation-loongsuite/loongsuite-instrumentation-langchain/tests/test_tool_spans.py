@@ -88,32 +88,34 @@ class TestToolSpanCreation:
         assert len(error_spans) >= 1
 
 
+def _assert_result_omitted(attrs):
+    assert GEN_AI_TOOL_CALL_RESULT not in attrs
+    assert attrs["loongsuite.tool.call.result.limit_action"] == "omitted"
+
+
 @pytest.mark.parametrize("limit", [None, "", "4096", "8192", "unlimited"])
 def test_tool_result_limit(
     instrument, span_exporter, set_content_limit, limit
 ):
     set_content_limit(limit)
     value = {"items": ["x" * 5000]}
+    encoded_value = json.dumps(value)
 
     @tool
     def lookup(encoded: bool):
         """Return the same result as a dictionary or JSON string."""
-        return json.dumps(value) if encoded else value
+        return encoded_value if encoded else value
 
-    for encoded in (False, True):
-        result = lookup.invoke({"encoded": encoded})
-        assert result == (json.dumps(value) if encoded else value)
+    for encoded, expected in ((False, value), (True, encoded_value)):
+        assert lookup.invoke({"encoded": encoded}) == expected
         attrs = _find_tool_spans(span_exporter)[-1].attributes
         if not limit and not encoded:
             assert (
                 attrs[GEN_AI_TOOL_CALL_RESULT]
-                == json.dumps(value)[:4096] + "...[truncated]"
+                == encoded_value[:4096] + "...[truncated]"
             )
         elif limit == "4096":
-            assert GEN_AI_TOOL_CALL_RESULT not in attrs
-            assert (
-                attrs["loongsuite.tool.call.result.limit_action"] == "omitted"
-            )
+            _assert_result_omitted(attrs)
         else:
             assert json.loads(attrs[GEN_AI_TOOL_CALL_RESULT]) == value
 
@@ -133,8 +135,7 @@ def test_non_json_tool_result_is_omitted(
     assert quotes.invoke({"currency": "USD"}) == value
     attrs = _find_tool_spans(span_exporter)[-1].attributes
     assert GEN_AI_TOOL_CALL_ARGUMENTS in attrs
-    assert GEN_AI_TOOL_CALL_RESULT not in attrs
-    assert attrs["loongsuite.tool.call.result.limit_action"] == "omitted"
+    _assert_result_omitted(attrs)
 
 
 def test_oversized_number_is_omitted(
@@ -143,8 +144,7 @@ def test_oversized_number_is_omitted(
     set_content_limit("3")
     assert add_numbers.invoke({"a": 123455, "b": 1}) == 123456
     attrs = _find_tool_spans(span_exporter)[-1].attributes
-    assert GEN_AI_TOOL_CALL_RESULT not in attrs
-    assert attrs["loongsuite.tool.call.result.limit_action"] == "omitted"
+    _assert_result_omitted(attrs)
     assert attrs["loongsuite.tool.call.result.original_length"] == 6
 
 

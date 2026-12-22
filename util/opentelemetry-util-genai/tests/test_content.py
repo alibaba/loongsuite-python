@@ -20,6 +20,9 @@ from opentelemetry.util.genai.content import (
     get_content_length_limit,
     limit_content_attributes,
 )
+from opentelemetry.util.genai.environment_variables import (
+    OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT as CAPTURE,
+)
 from opentelemetry.util.genai.extended_environment_variables import (
     OTEL_INSTRUMENTATION_GENAI_MESSAGE_CONTENT_MAX_LENGTH as LENGTH,
 )
@@ -42,6 +45,7 @@ def reset_configuration(monkeypatch):
     monkeypatch.setenv(
         "OTEL_SEMCONV_STABILITY_OPT_IN", "gen_ai_latest_experimental"
     )
+    monkeypatch.setenv(CAPTURE, "SPAN_ONLY")
     is_experimental_mode.cache_clear()
     get_content_length_limit.cache_clear()
     yield
@@ -60,22 +64,18 @@ def test_invalid_limit_warns_once(monkeypatch, caplog, value):
 @pytest.mark.parametrize("mode", ["NO_CONTENT", "EVENT_ONLY"])
 def test_length_does_not_enable_capture(monkeypatch, mode):
     monkeypatch.setenv(LENGTH, "1")
-    monkeypatch.setenv(
-        "OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT", mode
-    )
+    monkeypatch.setenv(CAPTURE, mode)
     assert not _get_tool_call_data_attributes({"a": 1}, "result")
 
 
 @pytest.mark.parametrize("enabled", [True, False])
 def test_runtime_capture_policy_overrides_environment(monkeypatch, enabled):
     monkeypatch.delenv(LENGTH, raising=False)
-    capture = "OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT"
     if enabled:
         monkeypatch.delenv("OTEL_SEMCONV_STABILITY_OPT_IN")
-        monkeypatch.delenv(capture, raising=False)
+        monkeypatch.delenv(CAPTURE)
         mode = ContentCapturingMode.SPAN_ONLY
     else:
-        monkeypatch.setenv(capture, "SPAN_ONLY")
         mode = ContentCapturingMode.NO_CONTENT
 
     # SDKs may install their capture policy after importing the span helpers.
@@ -93,9 +93,6 @@ def test_runtime_capture_policy_overrides_environment(monkeypatch, enabled):
 
 def test_independent_limits_and_json_overhead(monkeypatch):
     monkeypatch.setenv(LENGTH, "7")
-    monkeypatch.setenv(
-        "OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT", "SPAN_ONLY"
-    )
     assert _get_tool_call_data_attributes({"a": 1}, '{"b": 2}') == {
         "gen_ai.tool.call.arguments": '{"a":1}',
         "gen_ai.tool.call.result": '{"b":2}',
@@ -109,9 +106,6 @@ def test_independent_limits_and_json_overhead(monkeypatch):
 
 def test_cyclic_tool_argument_does_not_drop_result(monkeypatch):
     monkeypatch.setenv(LENGTH, "8")
-    monkeypatch.setenv(
-        "OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT", "SPAN_ONLY"
-    )
     args = {}
     args["self"] = args
     assert _get_tool_call_data_attributes(args, "ok") == {

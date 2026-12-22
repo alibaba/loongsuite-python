@@ -173,10 +173,8 @@ class TestSpanMessage:
     ):
         monkeypatch.setenv("ALGOTUNE_OTEL_MAX_CONTENT_LENGTH", "8")
         set_content_limit(limit)
-        assert (
-            _span_message("user", "x" * 20)["parts"][0]["content"]
-            == "xxxxx..."
-        )
+        message = _span_message("user", "x" * 20)
+        assert message["parts"][0]["content"] == "xxxxx..."
         tracer, exporter = _otel
         with tracer.start_as_current_span("task") as span:
             _set_task_input(span, {"data": "x" * 20})
@@ -2748,24 +2746,28 @@ class TestHandleCommandContentCapture:
     """Tests HandleCommandWrapper with OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT
     enabled to cover tool_call_arguments and tool_call_result attribute lines."""
 
-    def test_tool_content_limit(self, _otel, monkeypatch, set_content_limit):
-        tracer, exporter = _otel
-        monkeypatch.setattr(
+    @staticmethod
+    def _run_edit(otel, args, message, *, capture=True):
+        tracer, exporter = otel
+        command = types.SimpleNamespace(command="edit", args=args)
+        result = {"success": True, "message": message}
+        wrapper = HandleCommandWrapper(tracer)
+        with mock.patch.object(
             _wrappers_module,
             "OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT",
-            True,
-        )
+            capture,
+        ):
+            actual = wrapper(
+                lambda *a, **kw: result, CommandHandlers(), (command,), {}
+            )
+        assert actual is result
+        [tool] = exporter.get_finished_spans()
+        assert tool.attributes["gen_ai.span.kind"] == "TOOL"
+        return tool.attributes
+
+    def test_tool_content_limit(self, _otel, set_content_limit):
         set_content_limit("8")
-        command = types.SimpleNamespace(
-            command="edit", args={"code": "x" * 5000}
-        )
-        result = {"success": True, "message": "y" * 5000}
-        wrapped = HandleCommandWrapper(tracer)
-        assert (
-            wrapped(lambda *_: result, CommandHandlers(), (command,), {})
-            is result
-        )
-        attrs = exporter.get_finished_spans()[0].attributes
+        attrs = self._run_edit(_otel, {"code": "x" * 5000}, "y" * 5000)
         assert "gen_ai.tool.call.arguments" not in attrs
         assert (
             attrs["loongsuite.tool.call.arguments.limit_action"] == "omitted"
@@ -2774,70 +2776,20 @@ class TestHandleCommandContentCapture:
         assert attrs["loongsuite.tool.call.result.original_length"] == 5000
 
     def test_tool_args_captured(self, _otel):
-        tracer, exporter = _otel
-        wrapper = HandleCommandWrapper(tracer)
-        pc = types.SimpleNamespace(
-            command="edit", args={"file": "sol.py", "code": "def f(): pass"}
+        attrs = self._run_edit(
+            _otel,
+            {"file": "sol.py", "code": "def f(): pass"},
+            "File edited successfully",
         )
-        handler = CommandHandlers()
-
-        with mock.patch.object(
-            _wrappers_module,
-            "OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT",
-            True,
-        ):
-            wrapper(
-                lambda *a, **k: {
-                    "success": True,
-                    "message": "File edited successfully",
-                },
-                handler,
-                (pc,),
-                {},
-            )
-
-        spans = exporter.get_finished_spans()
-        tool = [
-            s for s in spans if s.attributes.get("gen_ai.span.kind") == "TOOL"
-        ]
-        assert len(tool) == 1
-        s = tool[0]
-        # Tool call arguments should be captured.
-        tool_args = s.attributes.get("gen_ai.tool.call.arguments")
-        assert tool_args is not None
-        assert "sol.py" in tool_args
-        # Tool call result should be captured.
-        tool_result = s.attributes.get("gen_ai.tool.call.result")
-        assert tool_result is not None
-        assert "File edited" in tool_result
+        assert "sol.py" in attrs["gen_ai.tool.call.arguments"]
+        assert "File edited" in attrs["gen_ai.tool.call.result"]
 
     def test_tool_args_not_captured_when_disabled(self, _otel):
-        tracer, exporter = _otel
-        wrapper = HandleCommandWrapper(tracer)
-        pc = types.SimpleNamespace(command="edit", args={"file": "sol.py"})
-        handler = CommandHandlers()
-
-        with mock.patch.object(
-            _wrappers_module,
-            "OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT",
-            False,
-        ):
-            wrapper(
-                lambda *a, **k: {
-                    "success": True,
-                    "message": "Edited",
-                },
-                handler,
-                (pc,),
-                {},
-            )
-
-        spans = exporter.get_finished_spans()
-        tool = [
-            s for s in spans if s.attributes.get("gen_ai.span.kind") == "TOOL"
-        ]
-        assert tool[0].attributes.get("gen_ai.tool.call.arguments") is None
-        assert tool[0].attributes.get("gen_ai.tool.call.result") is None
+        attrs = self._run_edit(
+            _otel, {"file": "sol.py"}, "Edited", capture=False
+        )
+        assert attrs.get("gen_ai.tool.call.arguments") is None
+        assert attrs.get("gen_ai.tool.call.result") is None
 
     def test_command_str_kwarg_fallback(self, _otel):
         """When no positional arg, command_str kwarg is used."""

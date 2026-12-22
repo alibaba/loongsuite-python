@@ -22,6 +22,7 @@ the real framework methods.
 from __future__ import annotations
 
 import json
+from contextlib import contextmanager
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -31,18 +32,11 @@ from opentelemetry.instrumentation.vita import VitaInstrumentor
 from opentelemetry.util.genai.content import get_content_length_limit
 
 FAKE_MODELS_CONFIG = {
-    "qwen-max": {
+    model: {
         "base_url": "http://fake-api.example.com/v1/chat/completions",
         "headers": {"Authorization": "Bearer test-key"},
-    },
-    "gpt-4": {
-        "base_url": "http://fake-api.example.com/v1/chat/completions",
-        "headers": {"Authorization": "Bearer test-key"},
-    },
-    "claude-3-opus": {
-        "base_url": "http://fake-api.example.com/v1/chat/completions",
-        "headers": {"Authorization": "Bearer test-key"},
-    },
+    }
+    for model in ("qwen-max", "gpt-4", "claude-3-opus")
 }
 
 
@@ -68,6 +62,19 @@ def _mock_requests_post(response_dict):
     mock_resp.status_code = 200
     mock_resp.json.return_value = response_dict
     return mock_resp
+
+
+@contextmanager
+def _mock_llm(*responses):
+    with (
+        patch("vita.utils.llm_utils.models", FAKE_MODELS_CONFIG),
+        patch("requests.post") as post,
+    ):
+        if len(responses) == 1:
+            post.return_value = _mock_requests_post(responses[0])
+        else:
+            post.side_effect = [_mock_requests_post(r) for r in responses]
+        yield
 
 
 def _tool_call_response():
@@ -186,9 +193,13 @@ def _span_attrs(spans, name):
 def set_content_limit(monkeypatch, request):
     request.addfinalizer(get_content_length_limit.cache_clear)
 
-    def configure(limit):
+    def configure(limit, *, mode=None):
         name = "OTEL_INSTRUMENTATION_GENAI_MESSAGE_CONTENT_MAX_LENGTH"
         monkeypatch.setenv(name, limit)
+        if mode is not None:
+            monkeypatch.setenv(
+                "OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT", mode
+            )
         get_content_length_limit.cache_clear()
 
     return configure
@@ -218,22 +229,17 @@ class TestVitaInstrumentor:
 class TestLLMSpan:
     @pytest.mark.parametrize("mode", ["NO_CONTENT", "EVENT_ONLY"])
     def test_no_full_message_without_span_capture(
-        self, monkeypatch, set_content_limit, mode
+        self, set_content_limit, mode
     ):
         from opentelemetry.instrumentation.vita.patch import wrap_generate
 
-        monkeypatch.setenv(
-            "OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT", mode
-        )
-        set_content_limit("32")
+        set_content_limit("32", mode=mode)
         handler = MagicMock()
         message = SimpleNamespace(role="user", content="x" * 100000)
         wrap_generate(lambda *_: None, None, ("test", [message]), {}, handler)
         invocation = handler.start_llm.call_args.args[0]
-        assert (
-            invocation.input_messages[0].parts[0].content
-            == message.content[:4096]
-        )
+        part = invocation.input_messages[0].parts[0]
+        assert part.content == message.content[:4096]
 
     @pytest.mark.parametrize("mode", ["EVENT_ONLY", "SPAN_AND_EVENT"])
     @pytest.mark.parametrize("limit", ["", "32", "unlimited"])
@@ -242,7 +248,6 @@ class TestLLMSpan:
         instrument,
         span_exporter,
         log_exporter,
-        monkeypatch,
         set_content_limit,
         mode,
         limit,
@@ -250,20 +255,9 @@ class TestLLMSpan:
         from vita.data_model.message import UserMessage
         from vita.utils.llm_utils import generate
 
-        monkeypatch.setenv(
-            "OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT", mode
-        )
-        set_content_limit(limit)
+        set_content_limit(limit, mode=mode)
         text = "x" * 5000
-        with (
-            patch("vita.utils.llm_utils.models", FAKE_MODELS_CONFIG),
-            patch(
-                "requests.post",
-                return_value=_mock_requests_post(
-                    _make_openai_response(content=text)
-                ),
-            ),
-        ):
+        with _mock_llm(_make_openai_response(content=text)):
             result = generate(
                 model="qwen-max", messages=[UserMessage(content=text)]
             )
@@ -282,30 +276,22 @@ class TestLLMSpan:
                 assert key not in attrs and attrs[marker] == "omitted"
             else:
                 expected = text if limit else text[:4096]
-                assert (
-                    json.loads(attrs[key])[0]["parts"][0]["content"]
-                    == expected
-                )
+                part = json.loads(attrs[key])[0]["parts"][0]
+                assert part["content"] == expected
 
     def test_llm_span_text_response(self, instrument, span_exporter):
         from vita.data_model.message import UserMessage
         from vita.utils.llm_utils import generate
 
-        with (
-            patch("vita.utils.llm_utils.models", FAKE_MODELS_CONFIG),
-            patch(
-                "requests.post",
-                return_value=_mock_requests_post(
-                    _make_openai_response(
-                        content="The order has been delivered.",
-                        usage={
-                            "prompt_tokens": 150,
-                            "completion_tokens": 30,
-                            "total_tokens": 180,
-                        },
-                    )
-                ),
-            ),
+        with _mock_llm(
+            _make_openai_response(
+                content="The order has been delivered.",
+                usage={
+                    "prompt_tokens": 150,
+                    "completion_tokens": 30,
+                    "total_tokens": 180,
+                },
+            )
         ):
             result = generate(
                 model="qwen-max",
@@ -329,13 +315,7 @@ class TestLLMSpan:
         from vita.data_model.message import UserMessage
         from vita.utils.llm_utils import generate
 
-        with (
-            patch("vita.utils.llm_utils.models", FAKE_MODELS_CONFIG),
-            patch(
-                "requests.post",
-                return_value=_mock_requests_post(_tool_call_response()),
-            ),
-        ):
+        with _mock_llm(_tool_call_response()):
             result = generate(
                 model="gpt-4",
                 messages=[UserMessage(role="user", content="Check my order")],
@@ -352,13 +332,7 @@ class TestLLMSpan:
         from vita.data_model.message import UserMessage
         from vita.utils.llm_utils import generate
 
-        with (
-            patch("vita.utils.llm_utils.models", FAKE_MODELS_CONFIG),
-            patch(
-                "requests.post",
-                return_value=_mock_requests_post(_text_response("Done.")),
-            ),
-        ):
+        with _mock_llm(_text_response("Done.")):
             generate(
                 "qwen-max",
                 [UserMessage(role="user", content="Check my order")],
@@ -373,39 +347,31 @@ class TestLLMSpan:
 
 
 class TestToolSpan:
-    def test_unlimited_tool_content(
-        self, instrument, span_exporter, set_content_limit
-    ):
+    @staticmethod
+    def _get_order(span_exporter, args):
         from vita.data_model.message import ToolCall
         from vita.environment.environment import Environment
 
-        set_content_limit("unlimited")
         env = Environment(domain_name="delivery", tools=FakeTools())
-        args = {"order_id": "x" * 9000}
         result = env.get_response(
             ToolCall(id="tc_42", name="get_order", arguments=args)
         )
-        attrs = _span_attrs(
+        return result, _span_attrs(
             span_exporter.get_finished_spans(), "execute_tool get_order"
         )
+
+    def test_unlimited_tool_content(
+        self, instrument, span_exporter, set_content_limit
+    ):
+        set_content_limit("unlimited")
+        args = {"order_id": "x" * 9000}
+        result, attrs = self._get_order(span_exporter, args)
         assert json.loads(attrs["gen_ai.tool.call.arguments"]) == args
         assert attrs["gen_ai.tool.call.result"] == result.content
 
     def test_tool_span_created(self, instrument, span_exporter):
-        from vita.data_model.message import ToolCall
-        from vita.environment.environment import Environment
-
-        env = Environment(domain_name="delivery", tools=FakeTools())
-        result = env.get_response(
-            ToolCall(
-                id="tc_42", name="get_order", arguments={"order_id": "999"}
-            )
-        )
-
+        result, attrs = self._get_order(span_exporter, {"order_id": "999"})
         assert result.content is not None
-        attrs = _span_attrs(
-            span_exporter.get_finished_spans(), "execute_tool get_order"
-        )
         assert attrs["gen_ai.operation.name"] == "execute_tool"
         assert attrs["gen_ai.span.kind"] == "TOOL"
         assert attrs["gen_ai.tool.name"] == "get_order"
@@ -438,13 +404,7 @@ class TestAgentSpan:
         agent = _make_agent()
         state = agent.get_init_state([])
 
-        with (
-            patch("vita.utils.llm_utils.models", FAKE_MODELS_CONFIG),
-            patch(
-                "requests.post",
-                return_value=_mock_requests_post(_text_response("Sure.")),
-            ),
-        ):
+        with _mock_llm(_text_response("Sure.")):
             assistant_msg, _ = agent.generate_next_message(
                 UserMessage(role="user", content="I need help"), state
             )
@@ -477,13 +437,7 @@ class TestAgentSpan:
         )
         state = agent.get_init_state([])
 
-        with (
-            patch("vita.utils.llm_utils.models", FAKE_MODELS_CONFIG),
-            patch(
-                "requests.post",
-                return_value=_mock_requests_post(_tool_call_response()),
-            ),
-        ):
+        with _mock_llm(_tool_call_response()):
             agent.generate_next_message(None, state)
 
         attrs = _span_attrs(
@@ -497,15 +451,7 @@ class TestStepAndChainSpans:
     def test_orchestrator_run_creates_chain_steps_agents_llms_and_tools(
         self, instrument, span_exporter
     ):
-        responses = [
-            _mock_requests_post(_tool_call_response()),
-            _mock_requests_post(_text_response()),
-        ]
-
-        with (
-            patch("vita.utils.llm_utils.models", FAKE_MODELS_CONFIG),
-            patch("requests.post", side_effect=responses),
-        ):
+        with _mock_llm(_tool_call_response(), _text_response()):
             result = _make_orchestrator().run()
 
         assert result.termination_reason == "agent_stop"
@@ -549,11 +495,7 @@ class TestStepAndChainSpans:
         self, instrument, span_exporter
     ):
         with (
-            patch("vita.utils.llm_utils.models", FAKE_MODELS_CONFIG),
-            patch(
-                "requests.post",
-                return_value=_mock_requests_post(_tool_call_response()),
-            ),
+            _mock_llm(_tool_call_response()),
             patch(
                 "vita.environment.environment.Environment.get_response",
                 side_effect=RuntimeError("env broke"),
@@ -580,10 +522,6 @@ class TestEntrySpan:
         def fake_internal(**kwargs):
             return _make_orchestrator().run()
 
-        responses = [
-            _mock_requests_post(_tool_call_response()),
-            _mock_requests_post(_text_response()),
-        ]
         task = SimpleNamespace(
             id="task_001",
             instructions="Check order 123",
@@ -592,8 +530,7 @@ class TestEntrySpan:
 
         with (
             patch("vita.run._run_task_internal", side_effect=fake_internal),
-            patch("vita.utils.llm_utils.models", FAKE_MODELS_CONFIG),
-            patch("requests.post", side_effect=responses),
+            _mock_llm(_tool_call_response(), _text_response()),
         ):
             result = run_task("delivery", task, "llm_agent", "user_simulator")
 
@@ -617,15 +554,7 @@ class TestProviderInference:
         from vita.utils.llm_utils import generate
 
         for model in ("gpt-4", "claude-3-opus", "qwen-max"):
-            with (
-                patch("vita.utils.llm_utils.models", FAKE_MODELS_CONFIG),
-                patch(
-                    "requests.post",
-                    return_value=_mock_requests_post(
-                        _make_openai_response(content="Hi")
-                    ),
-                ),
-            ):
+            with _mock_llm(_make_openai_response(content="Hi")):
                 generate(
                     model=model,
                     messages=[UserMessage(role="user", content="Hi")],
