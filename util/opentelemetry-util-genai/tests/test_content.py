@@ -14,6 +14,11 @@
 
 import pytest
 
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
+    InMemorySpanExporter,
+)
 from opentelemetry.util.genai import utils
 from opentelemetry.util.genai.content import (
     content_attributes,
@@ -26,6 +31,7 @@ from opentelemetry.util.genai.environment_variables import (
 from opentelemetry.util.genai.extended_environment_variables import (
     OTEL_INSTRUMENTATION_GENAI_MESSAGE_CONTENT_MAX_LENGTH as LENGTH,
 )
+from opentelemetry.util.genai.extended_handler import ExtendedTelemetryHandler
 from opentelemetry.util.genai.extended_span_utils import (
     _get_tool_call_data_attributes,
 )
@@ -78,6 +84,45 @@ def test_runtime_capture_policy_overrides_environment(monkeypatch, enabled):
     tool = _get_tool_call_data_attributes("args", "result")
     assert ("gen_ai.tool.call.arguments" in tool) is enabled
     assert ("gen_ai.tool.call.result" in tool) is enabled
+
+
+@pytest.mark.parametrize("limit", [None, "", "invalid", "3", "unlimited"])
+@pytest.mark.parametrize("mode", ["SPAN_ONLY", "NO_CONTENT", "EVENT_ONLY"])
+def test_custom_tool_fields_respect_limit(monkeypatch, limit, mode):
+    monkeypatch.setenv(CAPTURE, mode)
+    if limit is None:
+        monkeypatch.delenv(LENGTH, raising=False)
+    else:
+        monkeypatch.setenv(LENGTH, limit)
+    exporter = InMemorySpanExporter()
+    provider = TracerProvider(shutdown_on_exit=False)
+    provider.add_span_processor(SimpleSpanProcessor(exporter))
+    handler = ExtendedTelemetryHandler(tracer_provider=provider)
+    args, result = "gen_ai.tool.call.arguments", "gen_ai.tool.call.result"
+    custom = {args: '{"x":1}', result: "abcdef", "custom": "unchanged"}
+    with handler.execute_tool() as tool:
+        tool.tool_call_result = {"long": True}
+        tool.attributes = custom.copy()
+
+    [span] = exporter.get_finished_spans()
+    attrs = span.attributes
+    provider.shutdown()
+    assert tool.attributes == custom
+    assert attrs["custom"] == "unchanged"
+    if limit in ("3", "unlimited") and mode != "SPAN_ONLY":
+        assert args not in attrs and result not in attrs
+        assert not any(k.startswith("loongsuite.tool.call.") for k in attrs)
+    elif limit == "3":
+        assert args not in attrs
+        assert (
+            attrs["loongsuite.tool.call.arguments.limit_action"] == "omitted"
+        )
+        assert attrs[result] == "abc"
+        assert attrs["loongsuite.tool.call.result.limit_action"] == "truncated"
+        assert attrs["loongsuite.tool.call.result.original_length"] == 6
+    else:
+        assert attrs[args] == custom[args] and attrs[result] == custom[result]
+        assert not any(k.endswith(".limit_action") for k in attrs)
 
 
 def test_independent_limits_and_json_overhead(monkeypatch):

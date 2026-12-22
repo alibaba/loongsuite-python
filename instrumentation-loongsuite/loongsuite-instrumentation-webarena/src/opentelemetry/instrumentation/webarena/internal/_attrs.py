@@ -23,7 +23,6 @@ from opentelemetry.instrumentation.webarena.config import (
     WEBARENA_OTEL_MAX_ATTR_LENGTH,
     WEBARENA_OTEL_PROMPT_PREVIEW_MAX_LEN,
 )
-from opentelemetry.util.genai.content import get_content_length_limit
 
 # --- vendor-extended attribute names -----------------------------------
 
@@ -73,17 +72,15 @@ def truncate_content(value: str) -> str:
     return truncate(value, WEBARENA_OTEL_PROMPT_PREVIEW_MAX_LEN)
 
 
-def safe_json_dumps(
-    value: Any, max_len: int | None = None, *, tool_content: bool = False
-) -> str:
+def safe_json_dumps(value: Any, max_len: int | None = None) -> str:
     """JSON-encode ``value`` with best-effort fallback to ``str``."""
     try:
         text = json.dumps(value, ensure_ascii=False, default=str)
     except Exception:  # noqa: BLE001
         text = str(value)
-    if tool_content and get_content_length_limit() is not None:
-        return text
-    return truncate(text) if max_len is None else truncate(text, max_len)
+    if max_len is None:
+        return truncate(text)
+    return truncate(text, max_len)
 
 
 def action_type_name(action: Any) -> str:

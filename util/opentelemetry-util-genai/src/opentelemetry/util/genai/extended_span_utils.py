@@ -528,19 +528,21 @@ def _apply_execute_tool_finish_attributes(
     if invocation.tool_type is not None:
         attributes[GenAI.GEN_AI_TOOL_TYPE] = invocation.tool_type
 
-    # Opt-in attributes (sensitive data - controlled by content capturing mode)
-    attributes.update(
-        _get_tool_call_data_attributes(
-            invocation.tool_call_arguments,
-            invocation.tool_call_result,
-        )
-    )
+    arguments = invocation.tool_call_arguments
+    result = invocation.tool_call_result
+    custom = invocation.attributes
+    if (
+        GEN_AI_TOOL_CALL_ARGUMENTS in custom
+        or GEN_AI_TOOL_CALL_RESULT in custom
+    ) and get_content_length_limit() is not None:
+        # Resolve overrides before applying capture and length checks.
+        custom = dict(custom)
+        arguments = custom.pop(GEN_AI_TOOL_CALL_ARGUMENTS, arguments)
+        result = custom.pop(GEN_AI_TOOL_CALL_RESULT, result)
 
-    # Skill attributes (conditionally set when this tool execution loaded a skill)
+    attributes.update(_get_tool_call_data_attributes(arguments, result))
     _apply_skill_attributes(attributes, invocation)
-
-    # Custom attributes
-    attributes.update(invocation.attributes)
+    attributes.update(custom)
 
     # Explicit skill fields take precedence over generic custom attributes.
     _apply_skill_attributes(attributes, invocation)

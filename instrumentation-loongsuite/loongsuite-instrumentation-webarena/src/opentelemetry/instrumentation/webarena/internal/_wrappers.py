@@ -95,7 +95,10 @@ from opentelemetry.trace import (
     Tracer,
     set_span_in_context,
 )
-from opentelemetry.util.genai.content import set_content_attribute
+from opentelemetry.util.genai.content import (
+    get_content_length_limit,
+    set_content_attribute,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -791,13 +794,16 @@ class EnvStepWrapper:
                 if eid:
                     span.set_attribute(WEBARENA_BROWSER_ELEMENT_ID, str(eid))
 
+            dump_tool = (
+                safe_json_dumps
+                if get_content_length_limit() is None
+                else _json_dumps
+            )
             if capture_message_content():
                 set_content_attribute(
                     span,
                     GenAI.GEN_AI_TOOL_CALL_ARGUMENTS,
-                    safe_json_dumps(
-                        action_arguments(action), tool_content=True
-                    ),
+                    dump_tool(action_arguments(action)),
                 )
 
             state.increment_tool()
@@ -843,14 +849,13 @@ class EnvStepWrapper:
                 set_content_attribute(
                     span,
                     GenAI.GEN_AI_TOOL_CALL_RESULT,
-                    safe_json_dumps(
+                    dump_tool(
                         {
                             "success": success,
                             "fail_error": fail_error,
                             "url_after": url_after,
                             "terminated": terminated,
-                        },
-                        tool_content=True,
+                        }
                     ),
                 )
 

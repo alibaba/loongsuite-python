@@ -75,7 +75,9 @@ from opentelemetry.util.types import AttributeValue
 try:
     from opentelemetry.util.genai.content import content_attributes
 except ImportError:  # Upstream GenAI Util
-    content_attributes = None
+
+    def content_attributes(key: str, value: str) -> dict[str, str]:
+        return {key: value}
 
 # Import all semantic convention constants
 # ---- GenAI semantic convention helpers (embedded from constants.py) ----
@@ -1963,24 +1965,18 @@ class GenAISemanticProcessor(TracingProcessor):
             and self._content_mode.capture_in_span
             and payload.tool_arguments is not None
         ):
-            if content_attributes is None:
-                yield GEN_AI_TOOL_CALL_ARGUMENTS, payload.tool_arguments
-            else:
-                yield from content_attributes(
-                    GEN_AI_TOOL_CALL_ARGUMENTS, payload.tool_arguments
-                ).items()
+            yield from content_attributes(
+                GEN_AI_TOOL_CALL_ARGUMENTS, payload.tool_arguments
+            ).items()
 
         if (
             self.include_sensitive_data
             and self._content_mode.capture_in_span
             and payload.tool_result is not None
         ):
-            if content_attributes is None:
-                yield GEN_AI_TOOL_CALL_RESULT, payload.tool_result
-            else:
-                yield from content_attributes(
-                    GEN_AI_TOOL_CALL_RESULT, payload.tool_result
-                ).items()
+            yield from content_attributes(
+                GEN_AI_TOOL_CALL_RESULT, payload.tool_result
+            ).items()
 
         yield (
             GEN_AI_OUTPUT_TYPE,

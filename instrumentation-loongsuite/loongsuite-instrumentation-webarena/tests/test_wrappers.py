@@ -45,6 +45,7 @@ from unittest.mock import patch
 import pytest
 
 from opentelemetry.trace import StatusCode
+from opentelemetry.util.genai.content import get_content_length_limit
 
 # Import conftest helpers via the tests package
 _tests_dir = Path(__file__).resolve().parent
@@ -1308,18 +1309,30 @@ class TestEnvStepWrapper:
         ]
         assert span_attr(step, GEN_AI_REACT_FINISH_REASON) == "terminated"
 
+    @pytest.mark.parametrize("limit", [None, "8", "unlimited"])
     def test_tool_span_with_content_capture(
-        self, instrument_with_content, span_exporter
+        self,
+        instrument_with_content,
+        span_exporter,
+        monkeypatch,
+        request,
+        limit,
     ):
+        name = "OTEL_INSTRUMENTATION_GENAI_MESSAGE_CONTENT_MAX_LENGTH"
+        if limit is None:
+            monkeypatch.delenv(name, raising=False)
+        else:
+            monkeypatch.setenv(name, limit)
+        get_content_length_limit.cache_clear()
+        request.addfinalizer(get_content_length_limit.cache_clear)
         env = _new_env()
         env.reset(options=None)
 
         agent = _new_agent()
         agent.next_action("obs", "intent", {"action_history": []})
 
-        action = make_action(
-            ActionTypes.TYPE, element_id="5", text="hello world"
-        )
+        text = "hello world" * 200
+        action = make_action(ActionTypes.TYPE, element_id="5", text=text)
         env.step(action)
 
         state.end_task_spans()
@@ -1329,10 +1342,19 @@ class TestEnvStepWrapper:
             0
         ]
         args_str = span_attr(tool, "gen_ai.tool.call.arguments")
-        assert args_str is not None
-        assert "TYPE" in args_str
         result_str = span_attr(tool, "gen_ai.tool.call.result")
+        if limit == "8":
+            assert args_str is None and result_str is None
+            for field in ("arguments", "result"):
+                key = f"loongsuite.tool.call.{field}.limit_action"
+                assert span_attr(tool, key) == "omitted"
+            return
+        assert "TYPE" in args_str
         assert result_str is not None
+        if limit == "unlimited":
+            assert json.loads(args_str)["text"] == text
+        else:
+            assert args_str.endswith("...")
 
     def test_multiple_tool_calls_counted(self, instrument, span_exporter):
         env = _new_env()
