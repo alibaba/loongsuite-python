@@ -32,6 +32,7 @@ from opentelemetry.util.genai.extended_types import (
     InvokeAgentInvocation,
     ReactStepInvocation,
 )
+from opentelemetry.util.genai.span_utils import with_event_format
 from opentelemetry.util.genai.types import (
     Error,
     InputMessage,
@@ -177,6 +178,13 @@ def _truncate(text: str, max_len: int = _PROBLEM_TEXT_MAX_LEN) -> str:
     return text[:max_len] + f"...<truncated len={len(text)}>"
 
 
+def _problem_messages(body: str) -> list[InputMessage]:
+    message = InputMessage(
+        role="user", parts=[Text(content=body or "(empty)")]
+    )
+    return with_event_format([message], _truncate)
+
+
 def _problem_statement_id_and_text(
     problem_statement: Any,
 ) -> tuple[str | None, str]:
@@ -291,9 +299,7 @@ def _start_entry(handler, instance, kwargs):
     instance_id, body = _problem_statement_id_and_text(problem)
     inv = EntryInvocation(
         session_id=str(instance_id) if instance_id is not None else None,
-        input_messages=[
-            InputMessage(role="user", parts=[Text(content=body or "(empty)")])
-        ],
+        input_messages=_problem_messages(body),
     )
     handler.start_entry(inv)
     return _HookSpan(
@@ -317,9 +323,7 @@ def _start_agent(handler, instance, _kwargs):
         agent_name=SWEAGENT_AGENT_NAME,
         agent_description=SWEAGENT_AGENT_DESCRIPTION,
         conversation_id=str(instance_id) if instance_id is not None else None,
-        input_messages=[
-            InputMessage(role="user", parts=[Text(content=body or "(empty)")])
-        ],
+        input_messages=_problem_messages(body),
     )
     handler.start_invoke_agent(inv)
     return _HookSpan(

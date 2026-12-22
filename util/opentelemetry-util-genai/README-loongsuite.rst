@@ -242,12 +242,13 @@ Console 导出用于本地检查；生产环境按所需信号配置 OTLP 等导
 ``OTEL_INSTRUMENTATION_GENAI_MESSAGE_CONTENT_MAX_LENGTH``\ （Span 正文长度）
 
 正整数按字符限制每个正文属性。例如设为 ``4096`` 时，工具入参和返回值各有
-``4096`` 个字符的额度。超长文本截断，JSON 紧凑序列化后仍超限则省略。
+``4096`` 个字符的额度。超长文本截断。已序列化的 JSON 仅移除字符串外的空白，仍超限则省略。
 处理结果和原始长度单独记录，如 ``loongsuite.tool.call.result.limit_action``
 （``truncated`` 或 ``omitted``）和 ``loongsuite.tool.call.result.original_length``。
 
 未设置或留空沿用各插桩原有行为。``unlimited`` 仅解除 LoongSuite 的长度限制。
-此项不启用正文采集，也不限制结构化 Event。
+此项不启用正文采集，也不改变结构化 Event。Dify 的流式缓存上限仍为 50,000 字符。
+显式设置的 ``ALGOTUNE_OTEL_MAX_CONTENT_LENGTH`` 仍然生效，公共上限同时约束最终属性。
 
 ``OTEL_INSTRUMENTATION_GENAI_EMIT_EVENT``\ （GenAI Event）
 

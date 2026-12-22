@@ -155,6 +155,25 @@ class TestTextValue:
 
 
 class TestSpanMessage:
+    @pytest.mark.parametrize("limit", ["256", "unlimited"])
+    def test_explicit_local_limit(self, _otel, monkeypatch, request, limit):
+        monkeypatch.setenv("ALGOTUNE_OTEL_MAX_CONTENT_LENGTH", "8")
+        monkeypatch.setenv(
+            "OTEL_INSTRUMENTATION_GENAI_MESSAGE_CONTENT_MAX_LENGTH", limit
+        )
+        get_content_length_limit.cache_clear()
+        request.addfinalizer(get_content_length_limit.cache_clear)
+        assert (
+            _span_message("user", "x" * 20)["parts"][0]["content"]
+            == "xxxxx..."
+        )
+        tracer, exporter = _otel
+        with tracer.start_as_current_span("task") as span:
+            _set_task_input(span, {"data": "x" * 20})
+        attrs = exporter.get_finished_spans()[0].attributes
+        assert "input.value" not in attrs
+        assert attrs["loongsuite.input.value.limit_action"] == "omitted"
+
     def test_basic_message(self):
         msg = _span_message("user", "hello")
         assert msg["role"] == "user"

@@ -15,7 +15,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict
-from typing import Any
+from typing import Any, Callable, TypeVar
 
 from opentelemetry._logs import Logger, LogRecord
 from opentelemetry.context import get_current
@@ -31,7 +31,10 @@ from opentelemetry.trace import (
 )
 from opentelemetry.trace.propagation import set_span_in_context
 from opentelemetry.trace.status import Status, StatusCode
-from opentelemetry.util.genai.content import content_attributes
+from opentelemetry.util.genai.content import (
+    content_attributes,
+    get_content_length_limit,
+)
 from opentelemetry.util.genai.extended_semconv import (
     gen_ai_extended_attributes as GenAIExtended,  # LoongSuite Extension
 )
@@ -147,6 +150,37 @@ def _get_llm_messages_attributes_for_span(
     return attributes
 
 
+_T = TypeVar("_T")
+
+
+class _EventMessages(list[_T]):
+    """Full span messages with an adapter's original event text policy."""
+
+    def __init__(
+        self, messages: list[_T], format_text: Callable[[str], str] = str
+    ):
+        super().__init__(messages)
+        self.format_text = format_text
+
+    def format_event(self, payload: list[dict[str, Any]]) -> None:
+        """Apply the old text limit to event copies only."""
+        for message in payload:
+            for part in message.get("parts", [message]):
+                if part.get("type") == "text":
+                    part["content"] = self.format_text(part["content"])
+                elif part.get("type") == "tool_call_response":
+                    part["response"] = self.format_text(part["response"])
+
+
+def with_event_format(
+    messages: list[_T], format_text: Callable[[str], str]
+) -> list[_T]:
+    """Keep the adapter's legacy event format when it bypasses an early cut."""
+    if messages and get_content_length_limit() is not None:
+        return _EventMessages(messages, format_text)
+    return messages
+
+
 def _get_llm_messages_attributes_for_event(
     input_messages: list[InputMessage],
     output_messages: list[OutputMessage],
@@ -180,6 +214,12 @@ def _get_llm_messages_attributes_for_event(
             else None,
         ),
     )
+
+    for (_, payload), source in zip(
+        optional_attrs, (input_messages, output_messages, system_instruction)
+    ):
+        if isinstance(source, _EventMessages) and payload:
+            source.format_event(payload)
 
     return {key: value for key, value in optional_attrs if value is not None}
 

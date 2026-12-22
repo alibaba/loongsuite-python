@@ -43,6 +43,7 @@ from opentelemetry.util.genai.extended_types import (
     InvokeAgentInvocation,
     ReactStepInvocation,
 )
+from opentelemetry.util.genai.span_utils import with_event_format
 from opentelemetry.util.genai.types import (
     Error,
     InputMessage,
@@ -57,6 +58,8 @@ from .utils import (
     _convert_vita_messages_to_input,
     _get_tool_definitions,
     _infer_provider,
+    _legacy_text,
+    _message_text,
 )
 
 logger = logging.getLogger(__name__)
@@ -316,11 +319,14 @@ def wrap_generate_next_message(
             and hasattr(state, "system_messages")
             and state.system_messages
         ):
-            invocation.system_instruction = [
-                Text(content=_content(sm.content))
-                for sm in state.system_messages
-                if sm and getattr(sm, "content", None)
-            ]
+            invocation.system_instruction = with_event_format(
+                [
+                    Text(content=_message_text(sm.content))
+                    for sm in state.system_messages
+                    if sm and getattr(sm, "content", None)
+                ],
+                _legacy_text,
+            )
 
         # tool_definitions
         tools = getattr(instance, "tools", None)

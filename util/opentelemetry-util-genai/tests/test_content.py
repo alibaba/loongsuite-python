@@ -85,3 +85,16 @@ def test_character_limit_only_applies_to_content(monkeypatch):
         "loongsuite.input.value.original_length": 4,
         "gen_ai.tool.name": "long_name",
     }
+
+
+def test_compaction_preserves_json_tokens(monkeypatch):
+    monkeypatch.setenv(LENGTH, "29")
+    value = '{"price": 123456789012345.6789}'
+    assert content_attributes("output.value", value) == {
+        "loongsuite.output.value.limit_action": "omitted",
+        "loongsuite.output.value.original_length": len(value),
+    }
+    compact = r'{"a":"a  \" b","a":1.20e+30}'
+    assert content_attributes("output.value", "   " + compact + "   ") == {
+        "output.value": compact
+    }

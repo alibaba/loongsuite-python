@@ -204,6 +204,62 @@ class TestVitaInstrumentor:
 
 
 class TestLLMSpan:
+    @pytest.mark.parametrize("mode", ["EVENT_ONLY", "SPAN_AND_EVENT"])
+    @pytest.mark.parametrize("limit", ["", "32", "unlimited"])
+    def test_event_keeps_legacy_messages(
+        self,
+        instrument,
+        span_exporter,
+        log_exporter,
+        monkeypatch,
+        request,
+        mode,
+        limit,
+    ):
+        from vita.data_model.message import UserMessage
+        from vita.utils.llm_utils import generate
+
+        monkeypatch.setenv(
+            "OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT", mode
+        )
+        monkeypatch.setenv(
+            "OTEL_INSTRUMENTATION_GENAI_MESSAGE_CONTENT_MAX_LENGTH", limit
+        )
+        get_content_length_limit.cache_clear()
+        request.addfinalizer(get_content_length_limit.cache_clear)
+        text = "x" * 5000
+        with (
+            patch("vita.utils.llm_utils.models", FAKE_MODELS_CONFIG),
+            patch(
+                "requests.post",
+                return_value=_mock_requests_post(
+                    _make_openai_response(content=text)
+                ),
+            ),
+        ):
+            result = generate(
+                model="qwen-max", messages=[UserMessage(content=text)]
+            )
+        assert result.content == text
+        event = log_exporter.get_finished_logs()[0].log_record.attributes
+        attrs = _span_attrs(
+            span_exporter.get_finished_spans(), "chat qwen-max"
+        )
+        for direction in ("input", "output"):
+            key = f"gen_ai.{direction}.messages"
+            marker = f"loongsuite.{direction}.messages.limit_action"
+            assert event[key][0]["parts"][0]["content"] == text[:4096]
+            if mode == "EVENT_ONLY":
+                assert key not in attrs and marker not in attrs
+            elif limit == "32":
+                assert key not in attrs and attrs[marker] == "omitted"
+            else:
+                expected = text if limit else text[:4096]
+                assert (
+                    json.loads(attrs[key])[0]["parts"][0]["content"]
+                    == expected
+                )
+
     def test_llm_span_text_response(self, instrument, span_exporter):
         from vita.data_model.message import UserMessage
         from vita.utils.llm_utils import generate

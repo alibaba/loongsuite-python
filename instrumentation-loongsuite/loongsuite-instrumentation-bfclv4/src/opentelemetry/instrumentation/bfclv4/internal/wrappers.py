@@ -84,6 +84,7 @@ from opentelemetry.util.genai.extended_types import (
     InvokeAgentInvocation,
     ReactStepInvocation,
 )
+from opentelemetry.util.genai.span_utils import with_event_format
 from opentelemetry.util.genai.types import (
     FunctionToolDefinition,
     GenericToolDefinition,
@@ -291,7 +292,7 @@ def _messages_to_input(messages: List[dict]) -> List[InputMessage]:
         if not parts:
             continue
         result.append(InputMessage(role=msg.get("role", "user"), parts=parts))
-    return result
+    return with_event_format(result, truncate_text)
 
 
 def _messages_to_output(
@@ -311,7 +312,7 @@ def _messages_to_output(
                 finish_reason=finish_reason,
             )
         )
-    return result
+    return with_event_format(result, truncate_text)
 
 
 def _test_entry_to_messages(test_entry: Any):
@@ -931,8 +932,9 @@ class BaseHandlerInferenceWrapper:
                     system_inputs = to_text_input(
                         "system", _message_text(functions)
                     )
-                    inv.system_instruction = (
-                        system_inputs[0].parts if system_inputs else []
+                    inv.system_instruction = with_event_format(
+                        system_inputs[0].parts if system_inputs else [],
+                        truncate_text,
                     )
                 if inv.span is not None and inv.span.is_recording():
                     if input_messages_dicts:

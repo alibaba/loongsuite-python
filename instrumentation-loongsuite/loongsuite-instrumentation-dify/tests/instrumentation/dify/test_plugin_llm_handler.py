@@ -127,7 +127,7 @@ class TestPluginLLMHandler(unittest.TestCase):
         os.environ,
         OTEL_INSTRUMENTATION_GENAI_MESSAGE_CONTENT_MAX_LENGTH="unlimited",
     )
-    def test_unlimited_tool_history_and_stream(self):
+    def test_unlimited_tool_history(self):
         get_content_length_limit.cache_clear()
         self.addCleanup(get_content_length_limit.cache_clear)
         message = MagicMock()
@@ -140,11 +140,26 @@ class TestPluginLLMHandler(unittest.TestCase):
         history = json.loads(attrs["gen_ai.input.messages"])
         self.assertEqual(history[0]["parts"][0]["result"], message.content)
 
+    def test_stream_buffer_is_independent_of_span_limit(self):
         chunk = MagicMock()
-        chunk.delta.message.content = "y" * 51000
-        content, size = self.handler.append_chunk_content(chunk, "", 0)
-        self.assertEqual(content, chunk.delta.message.content)
-        self.assertEqual(size, len(content))
+        chunk.delta.message.content = "y" * 1000
+        self.addCleanup(get_content_length_limit.cache_clear)
+        for limit in ("", "32", "unlimited"):
+            with (
+                self.subTest(limit=limit),
+                patch.dict(
+                    os.environ,
+                    OTEL_INSTRUMENTATION_GENAI_MESSAGE_CONTENT_MAX_LENGTH=limit,
+                ),
+            ):
+                get_content_length_limit.cache_clear()
+                content, size = "", 0
+                for _ in range(100):
+                    content, size = self.handler.append_chunk_content(
+                        chunk, content, size
+                    )
+                self.assertEqual(size, self.handler.MAX_CONTENT_LEN)
+                self.assertEqual(len(content), size)
 
     def test_append_chunk_content_within_limit(self):
         """测试 append_chunk_content 方法，在长度限制内"""

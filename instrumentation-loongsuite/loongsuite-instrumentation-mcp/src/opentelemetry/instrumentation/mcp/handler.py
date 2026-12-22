@@ -64,10 +64,14 @@ except ImportError:
     _has_mcp_types = False
 
 
-def _dump_content(value: Any) -> str:
-    if get_content_length_limit() is None:
-        return _safe_dump_attributes(value)
-    return _safe_json_dumps(value)
+def _content_attributes(key: str, value: Any) -> Dict[str, Any]:
+    dump = (
+        _safe_dump_attributes
+        if get_content_length_limit() is None
+        else _safe_json_dumps
+    )
+    text = dump(value)
+    return content_attributes(key, text) if text else {}
 
 
 class RequestHandler(ABC):
@@ -195,18 +199,12 @@ class RequestHandler(ABC):
                 input_attributes[key] = self._get_target_name(args, kwargs)
 
             if _is_capture_content_enabled():
-                input_value = _dump_content(
-                    {
-                        "args": args,
-                        "kwargs": kwargs,
-                    },
-                )
-                if input_value:
-                    input_attributes.update(
-                        content_attributes(
-                            MCPAttributes.MCP_PARAMETERS, input_value
-                        )
+                input_attributes.update(
+                    _content_attributes(
+                        MCPAttributes.MCP_PARAMETERS,
+                        {"args": args, "kwargs": kwargs},
                     )
+                )
 
             if session_context := self._get_session_context(instance):
                 input_attributes.update(
@@ -233,13 +231,9 @@ class RequestHandler(ABC):
         try:
             output_attributes: Dict[str, Any] = {}
             if _is_capture_content_enabled():
-                output_value = _dump_content(response)
-                if output_value:
-                    output_attributes.update(
-                        content_attributes(
-                            MCPAttributes.OUTPUT_VALUE, output_value
-                        )
-                    )
+                output_attributes = _content_attributes(
+                    MCPAttributes.OUTPUT_VALUE, response
+                )
 
             response_size = RequestHandler._calculate_response_size(response)
             if response_size is not None:

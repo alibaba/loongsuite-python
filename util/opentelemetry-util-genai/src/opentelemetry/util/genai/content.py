@@ -19,6 +19,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 from collections.abc import Iterator, Mapping
 from functools import lru_cache
 from typing import Any
@@ -27,7 +28,9 @@ from opentelemetry.trace import Span
 from opentelemetry.util.genai.extended_environment_variables import (
     OTEL_INSTRUMENTATION_GENAI_MESSAGE_CONTENT_MAX_LENGTH,
 )
-from opentelemetry.util.genai.utils import gen_ai_json_dumps
+
+# Match quoted strings as a unit so only insignificant whitespace is removed.
+_JSON_TOKEN = re.compile(r'("(?:[^"\\]*\\.)*[^"\\]*")|[ \t\r\n]+')
 
 _CONTENT_KEYS = (
     "gen_ai.input.messages",
@@ -64,10 +67,12 @@ def get_content_length_limit() -> int | None:
 
 
 def content_attributes(
-    key: str, value: Any, *, compact_json: bool = False
+    key: str, value: Any, *, compact_json: bool = False, local_limit: int = 0
 ) -> dict[str, Any]:
     """Limit one serialized value without changing the event or application data."""
     limit = get_content_length_limit()
+    if limit is not None and local_limit > 0:
+        limit = min(limit or local_limit, local_limit)
     if not limit or not isinstance(value, str) or len(value) <= limit:
         return {key: value}
 
@@ -76,10 +81,14 @@ def content_attributes(
     structured = compact_json
     if not structured and value.lstrip().startswith(("{", "[", '"')):
         try:
-            compact = gen_ai_json_dumps(json.loads(value))
-        except (ValueError, RecursionError):
+            # Validate without converting numbers or serializing a lossy dict.
+            json.loads(value, parse_int=str, parse_float=str)
+        except RecursionError:
+            structured = True
+        except ValueError:
             pass
         else:
+            compact = _JSON_TOKEN.sub(r"\1", value)
             if len(compact) <= limit:
                 return {key: compact}
             structured = True
@@ -96,6 +105,9 @@ def content_attributes(
 
 def set_content_attribute(span: Span, key: str, value: str) -> None:
     """Write a captured value and any overflow markers to a span."""
+    if not get_content_length_limit():
+        span.set_attribute(key, value)
+        return
     for name, item in content_attributes(key, value).items():
         span.set_attribute(name, item)
 

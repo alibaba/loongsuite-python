@@ -47,6 +47,7 @@ from opentelemetry import context as otel_context
 from opentelemetry import trace as trace_api
 from opentelemetry.instrumentation.algotune.config import (
     OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT,
+    _int_env,
 )
 from opentelemetry.instrumentation.algotune.internal.utils import (
     ALGOTUNE_FRAMEWORK_VALUE,
@@ -73,9 +74,9 @@ from opentelemetry.trace import (
     set_span_in_context,
 )
 from opentelemetry.util.genai.content import (
+    content_attributes,
     get_content_length_limit,
     limit_content_attributes,
-    set_content_attribute,
 )
 
 logger = logging.getLogger(__name__)
@@ -104,16 +105,34 @@ def _text_value(value: Any) -> str:
         return str(value)
 
 
-def _content(value: Any) -> str:
+def _local_limit() -> int:
+    # The common policy replaces only the implicit 4096 default.
+    return _int_env("ALGOTUNE_OTEL_MAX_CONTENT_LENGTH", "0")
+
+
+def _message_text(value: Any) -> str:
+    text = _text_value(value)
     if get_content_length_limit() is None:
-        return truncate(value)
-    return _text_value(value)
+        return truncate(text)
+    limit = _local_limit()
+    return truncate(text, limit) if limit > 0 else text
+
+
+def _set_content(span: Span, key: str, value: Any) -> None:
+    if get_content_length_limit() is None:
+        span.set_attribute(key, truncate(value))
+    else:
+        span.set_attributes(
+            content_attributes(
+                key, _text_value(value), local_limit=_local_limit()
+            )
+        )
 
 
 def _span_message(role: str, content: Any) -> dict[str, Any]:
     return {
         "role": role or "user",
-        "parts": [{"type": "text", "content": _content(_text_value(content))}],
+        "parts": [{"type": "text", "content": _message_text(content)}],
     }
 
 
@@ -172,7 +191,7 @@ def _agent_content_attributes(instance: Any) -> dict[str, Any]:
             output_messages.append(_span_message("assistant", content))
         elif role == "system":
             system_instructions.append(
-                {"type": "text", "content": _content(_text_value(content))}
+                {"type": "text", "content": _message_text(content)}
             )
         else:
             input_messages.append(_span_message(role, content))
@@ -185,7 +204,7 @@ def _agent_content_attributes(instance: Any) -> dict[str, Any]:
             system_instructions.append(
                 {
                     "type": "text",
-                    "content": _content(_text_value(first.get("content"))),
+                    "content": _message_text(first.get("content")),
                 }
             )
 
@@ -235,19 +254,28 @@ def _publish_agent_content_attributes(instance: Any, *spans: Span) -> None:
 
 def _task_json_value(value: Any) -> str:
     try:
-        return _content(json.dumps(value, ensure_ascii=False, default=str))
+        text = json.dumps(value, ensure_ascii=False, default=str)
     except Exception:  # noqa: BLE001
-        return _content(str(value))
+        text = str(value)
+    return truncate(text) if get_content_length_limit() is None else text
+
+
+def _set_task_value(span: Span, key: str, value: Any) -> None:
+    span.set_attributes(
+        content_attributes(
+            key, _task_json_value(value), local_limit=_local_limit()
+        )
+    )
 
 
 def _set_task_input(span: Span, value: Any) -> None:
     span.set_attribute("input.mime_type", "application/json")
-    set_content_attribute(span, "input.value", _task_json_value(value))
+    _set_task_value(span, "input.value", value)
 
 
 def _set_task_output(span: Span, value: Any) -> None:
     span.set_attribute("output.mime_type", "application/json")
-    set_content_attribute(span, "output.value", _task_json_value(value))
+    _set_task_value(span, "output.value", value)
 
 
 # ---------------------------------------------------------------------------
@@ -699,10 +727,10 @@ class HandleCommandWrapper:
                 and cmd_args is not None
             ):
                 try:
-                    set_content_attribute(
+                    _set_content(
                         span,
                         GenAI.GEN_AI_TOOL_CALL_ARGUMENTS,
-                        _content(json.dumps(cmd_args, default=str)),
+                        json.dumps(cmd_args, default=str),
                     )
                 except Exception:  # noqa: BLE001
                     pass
@@ -723,10 +751,10 @@ class HandleCommandWrapper:
                 if OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT:
                     msg = result.get("message")
                     if msg:
-                        set_content_attribute(
+                        _set_content(
                             span,
                             GenAI.GEN_AI_TOOL_CALL_RESULT,
-                            _content(msg),
+                            msg,
                         )
 
                 # Best-effort snapshot detection (only present for ``edit``).
@@ -1331,10 +1359,10 @@ class TogetherModelQueryWrapper:
                     if OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT:
                         msg = result.get("message")
                         if msg:
-                            set_content_attribute(
+                            _set_content(
                                 span,
                                 GenAI.GEN_AI_OUTPUT_MESSAGES,
-                                _content(msg),
+                                msg,
                             )
                 return result
             finally:

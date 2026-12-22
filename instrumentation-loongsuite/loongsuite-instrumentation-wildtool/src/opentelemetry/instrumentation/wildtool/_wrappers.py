@@ -83,6 +83,7 @@ from opentelemetry.util.genai.extended_types import (
     InvokeAgentInvocation,
     ReactStepInvocation,
 )
+from opentelemetry.util.genai.span_utils import with_event_format
 from opentelemetry.util.genai.types import (
     Error,
     InputMessage,
@@ -131,7 +132,7 @@ def _close_active_step(handler: ExtendedTelemetryHandler) -> None:
 
 
 def _truncate(text: str, max_chars: int) -> str:
-    if get_content_length_limit() is not None or len(text) <= max_chars:
+    if len(text) <= max_chars:
         return text
     return text[:max_chars] + "...(truncated)"
 
@@ -143,6 +144,17 @@ def _stringify(value) -> str:
         return json.dumps(value, ensure_ascii=False)
     except (TypeError, ValueError):
         return str(value)
+
+
+def _legacy_message(text: str) -> str:
+    return _truncate(text, _MESSAGE_CONTENT_MAX_CHARS)
+
+
+def _message_text(value) -> str:
+    text = _stringify(value)
+    return (
+        _legacy_message(text) if get_content_length_limit() is None else text
+    )
 
 
 def _tasks_to_input_messages(test_entry) -> List[InputMessage]:
@@ -159,16 +171,10 @@ def _tasks_to_input_messages(test_entry) -> List[InputMessage]:
         messages.append(
             InputMessage(
                 role="user",
-                parts=[
-                    Text(
-                        content=_truncate(
-                            _stringify(task), _MESSAGE_CONTENT_MAX_CHARS
-                        )
-                    )
-                ],
+                parts=[Text(content=_message_text(task))],
             )
         )
-    return messages
+    return with_event_format(messages, _legacy_message)
 
 
 def _task_results_to_output_messages(result) -> List[OutputMessage]:
@@ -181,17 +187,11 @@ def _task_results_to_output_messages(result) -> List[OutputMessage]:
         messages.append(
             OutputMessage(
                 role="assistant",
-                parts=[
-                    Text(
-                        content=_truncate(
-                            _stringify(content), _MESSAGE_CONTENT_MAX_CHARS
-                        )
-                    )
-                ],
+                parts=[Text(content=_message_text(content))],
                 finish_reason=_extract_finish_reason(task_result),
             )
         )
-    return messages
+    return with_event_format(messages, _legacy_message)
 
 
 def _get_message_attributes(input_messages, output_messages) -> dict:
@@ -578,7 +578,11 @@ class WildToolChainWrapper:
             if content is None:
                 continue
             text = _stringify(content)
-            return _truncate(text, _INPUT_VALUE_MAX_CHARS)
+            return (
+                _truncate(text, _INPUT_VALUE_MAX_CHARS)
+                if get_content_length_limit() is None
+                else text
+            )
         return None
 
     # -- M2 ---------------------------------------------------------------
