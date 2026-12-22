@@ -15,6 +15,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   agent harnesses, allowing adapters such as DeerFlow to define their `STEP`
   boundary without changing existing LangGraph or DeepAgents detection.
 
+### Fixed
+
+- Recover the response model from generation message metadata when LangChain
+  omits the model from `llm_output` in streaming responses
+  ([#309](https://github.com/alibaba/loongsuite-python/issues/309)).
+
 ## Version 0.9.0 (2026-09-07)
 
 There are no changelog entries for this release.

@@ -14,6 +14,9 @@
 
 """Unit tests for LangChain data extraction helper functions."""
 
+import pytest
+from langchain_core.messages import AIMessageChunk
+
 from opentelemetry.instrumentation.langchain.internal._tracer import (
     _extract_deepagents_skills_metadata,
     _extract_tool_call_arguments,
@@ -670,6 +673,73 @@ class TestExtractFinishReasons:
 
 
 class TestExtractResponseModel:
+    @pytest.mark.parametrize(
+        "llm_output, expected",
+        [
+            (None, "served"),
+            ({"model_name": "", "model": None}, "served"),
+            ({"model_name": "  ", "model": "fallback"}, "fallback"),
+            ({"model_name": 42}, "served"),
+            ({"model": "fallback"}, "fallback"),
+            ({"model_name": "top", "model": "other"}, "top"),
+        ],
+    )
+    def test_model_precedence(self, llm_output, expected):
+        message = {"response_metadata": {"model_name": "served"}}
+        run = _FakeRun(
+            outputs={
+                "llm_output": llm_output,
+                "generations": [[{"message": message}]],
+            }
+        )
+        assert _extract_response_model(run) == expected
+
+    @pytest.mark.parametrize("second, expected", [("a", "a"), ("b", None)])
+    def test_models_across_messages(self, second, expected):
+        generations = [
+            [
+                {
+                    "message": AIMessageChunk(
+                        content="ok", response_metadata={"model_name": name}
+                    )
+                }
+            ]
+            for name in ("a", second)
+        ]
+        run = _FakeRun(outputs={"generations": generations})
+        assert _extract_response_model(run) == expected
+
+    @pytest.mark.parametrize(
+        "metadata",
+        [
+            {"model": "served"},
+            {"model_name": "served", "model": "other"},
+            {"model_name": "  ", "model": "served"},
+        ],
+    )
+    def test_serialized_message_after_empty_generation(self, metadata):
+        message = {"kwargs": {"response_metadata": metadata}}
+        run = _FakeRun(
+            outputs={"generations": [[], [{}, {"message": message}]]}
+        )
+        assert _extract_response_model(run) == "served"
+
+    @pytest.mark.parametrize(
+        "generations",
+        [
+            [],
+            [None, [], [None]],
+            [[{"message": {"kwargs": "invalid"}}]],
+            [[{"message": {"response_metadata": {"model_name": 123}}}]],
+        ],
+    )
+    def test_no_response_evidence(self, generations):
+        run = _FakeRun(
+            extra={"invocation_params": {"model_name": "request-alias"}},
+            outputs={"generations": generations},
+        )
+        assert _extract_response_model(run) is None
+
     def test_from_llm_output(self):
         run = _FakeRun(outputs={"llm_output": {"model_name": "gpt-4-turbo"}})
         assert _extract_response_model(run) == "gpt-4-turbo"
