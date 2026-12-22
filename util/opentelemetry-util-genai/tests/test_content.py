@@ -19,7 +19,7 @@ from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
     InMemorySpanExporter,
 )
-from opentelemetry.util.genai import utils
+from opentelemetry.util.genai import content, utils
 from opentelemetry.util.genai.content import (
     content_attributes,
     content_updates,
@@ -84,6 +84,18 @@ def test_runtime_capture_policy_overrides_environment(monkeypatch, enabled):
     tool = _get_tool_call_data_attributes("args", "result")
     assert ("gen_ai.tool.call.arguments" in tool) is enabled
     assert ("gen_ai.tool.call.result" in tool) is enabled
+
+
+def test_runtime_length_override(monkeypatch):
+    monkeypatch.delenv(LENGTH, raising=False)
+    assert content.get_content_length_limit() is None
+    monkeypatch.setattr(content, "get_content_length_limit", lambda: 3)
+    assert _get_tool_call_data_attributes({("a", "b"): 1}, "abcdef") == {
+        "loongsuite.tool.call.arguments.limit_action": "omitted",
+        "gen_ai.tool.call.result": "abc",
+        "loongsuite.tool.call.result.limit_action": "truncated",
+        "loongsuite.tool.call.result.original_length": 6,
+    }
 
 
 @pytest.mark.parametrize("limit", [None, "", "invalid", "3", "unlimited"])

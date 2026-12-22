@@ -87,10 +87,7 @@ from opentelemetry.trace import (
     get_tracer,
     set_span_in_context,
 )
-from opentelemetry.util.genai.content import (
-    captures_span_content,
-    get_content_length_limit,
-)
+from opentelemetry.util.genai import content
 from opentelemetry.util.genai.extended_handler import ExtendedTelemetryHandler
 from opentelemetry.util.genai.extended_types import (
     ExecuteToolInvocation,
@@ -727,8 +724,8 @@ class LoongsuiteTracer(BaseTracer):
         try:
             inv: ExecuteToolInvocation = rd.invocation
             outputs = getattr(run, "outputs", None) or {}
-            legacy = get_content_length_limit() is None
-            if legacy or captures_span_content():
+            legacy = content.get_content_length_limit() is None
+            if legacy or content.captures_span_content():
                 output = outputs.get("output")
                 if legacy:
                     output = output or ""

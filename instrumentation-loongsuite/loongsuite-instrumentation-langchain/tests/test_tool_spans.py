@@ -27,6 +27,7 @@ from opentelemetry.semconv._incubating.attributes import (
     gen_ai_attributes as GenAIAttributes,
 )
 from opentelemetry.trace import StatusCode
+from opentelemetry.util.genai import content
 
 
 @tool
@@ -91,6 +92,23 @@ class TestToolSpanCreation:
 def _assert_result_omitted(attrs):
     assert GEN_AI_TOOL_CALL_RESULT not in attrs
     assert attrs["loongsuite.tool.call.result.limit_action"] == "omitted"
+
+
+def test_runtime_length_override(
+    instrument, span_exporter, set_content_limit, monkeypatch
+):
+    set_content_limit(None)
+    assert content.get_content_length_limit() is None
+    monkeypatch.setattr(content, "get_content_length_limit", lambda: 0)
+
+    @tool
+    def lookup(text: str):
+        """Return a structured result larger than the legacy limit."""
+        return {"text": text}
+
+    result = lookup.invoke({"text": "x" * 5000})
+    attrs = _find_tool_spans(span_exporter)[-1].attributes
+    assert json.loads(attrs[GEN_AI_TOOL_CALL_RESULT]) == result
 
 
 @pytest.mark.parametrize("limit", [None, "", "4096", "8192", "unlimited"])

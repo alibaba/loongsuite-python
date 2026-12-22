@@ -36,11 +36,7 @@ from opentelemetry.semconv.attributes import (
 )
 from opentelemetry.trace import Span
 from opentelemetry.trace.propagation import set_span_in_context
-from opentelemetry.util.genai.content import (
-    captures_span_content,
-    content_attributes,
-    get_content_length_limit,
-)
+from opentelemetry.util.genai import content
 from opentelemetry.util.genai.extended_semconv.gen_ai_extended_attributes import (  # pylint: disable=no-name-in-module
     GEN_AI_EMBEDDINGS_DIMENSION_COUNT,
     GEN_AI_REACT_FINISH_REASON,
@@ -287,7 +283,7 @@ def _get_tool_call_data_attributes(
 ) -> dict[str, Any]:
     """Record tool fields independently, only when span capture is enabled."""
     attributes: dict[str, Any] = {}
-    if not captures_span_content():
+    if not content.captures_span_content():
         return attributes
 
     for key, value in (
@@ -297,12 +293,12 @@ def _get_tool_call_data_attributes(
         if value is None:
             continue
         if isinstance(value, str):
-            attributes.update(content_attributes(key, value))
+            attributes.update(content.content_attributes(key, value))
             continue
         try:
             text = gen_ai_json_dumps(value)
         except (TypeError, ValueError, RecursionError):
-            if get_content_length_limit() is None:
+            if content.get_content_length_limit() is None:
                 raise
             try:
                 text = gen_ai_json_dumps(value, default=str)
@@ -311,7 +307,9 @@ def _get_tool_call_data_attributes(
                 prefix = key.removeprefix("gen_ai.")
                 attributes[f"loongsuite.{prefix}.limit_action"] = "omitted"
                 continue
-        attributes.update(content_attributes(key, text, compact_json=True))
+        attributes.update(
+            content.content_attributes(key, text, compact_json=True)
+        )
 
     return attributes
 
@@ -534,7 +532,7 @@ def _apply_execute_tool_finish_attributes(
     if (
         GEN_AI_TOOL_CALL_ARGUMENTS in custom
         or GEN_AI_TOOL_CALL_RESULT in custom
-    ) and get_content_length_limit() is not None:
+    ) and content.get_content_length_limit() is not None:
         # Resolve overrides before applying capture and length checks.
         custom = dict(custom)
         arguments = custom.pop(GEN_AI_TOOL_CALL_ARGUMENTS, arguments)

@@ -73,10 +73,7 @@ from opentelemetry.trace import (
     Tracer,
     set_span_in_context,
 )
-from opentelemetry.util.genai.content import (
-    content_attributes,
-    get_content_length_limit,
-)
+from opentelemetry.util.genai import content
 
 logger = logging.getLogger(__name__)
 
@@ -655,13 +652,13 @@ def _extract_command_name(result: Any) -> str:
 
 
 def _set_tool_content(span: Span, key: str, value: Any) -> None:
-    if get_content_length_limit() is None:
+    if content.get_content_length_limit() is None:
         span.set_attribute(key, truncate(value))
         return
     # An explicit local cap still applies when the shared limit is unlimited.
     local = _int_env("ALGOTUNE_OTEL_MAX_CONTENT_LENGTH", "0")
     span.set_attributes(
-        content_attributes(key, _text_value(value), local_limit=local)
+        content.content_attributes(key, _text_value(value), local_limit=local)
     )
 
 

@@ -32,10 +32,7 @@ from contextvars import ContextVar
 from typing import Optional
 
 from opentelemetry.trace import SpanKind, Status, StatusCode
-from opentelemetry.util.genai.content import (
-    captures_span_content,
-    get_content_length_limit,
-)
+from opentelemetry.util.genai import content
 from opentelemetry.util.genai.extended_handler import ExtendedTelemetryHandler
 from opentelemetry.util.genai.extended_semconv import (
     gen_ai_extended_attributes,
@@ -469,8 +466,8 @@ def wrap_get_response(
         tool_type="function",
     )
 
-    legacy = get_content_length_limit() is None
-    capture = legacy or captures_span_content()
+    legacy = content.get_content_length_limit() is None
+    capture = legacy or content.captures_span_content()
     if capture and message and getattr(message, "arguments", None):
         args_value = message.arguments
         if legacy:

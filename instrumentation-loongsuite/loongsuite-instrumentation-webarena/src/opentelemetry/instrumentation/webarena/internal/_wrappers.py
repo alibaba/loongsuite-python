@@ -95,10 +95,7 @@ from opentelemetry.trace import (
     Tracer,
     set_span_in_context,
 )
-from opentelemetry.util.genai.content import (
-    get_content_length_limit,
-    set_content_attribute,
-)
+from opentelemetry.util.genai import content
 
 logger = logging.getLogger(__name__)
 
@@ -796,11 +793,11 @@ class EnvStepWrapper:
 
             dump_tool = (
                 safe_json_dumps
-                if get_content_length_limit() is None
+                if content.get_content_length_limit() is None
                 else _json_dumps
             )
             if capture_message_content():
-                set_content_attribute(
+                content.set_content_attribute(
                     span,
                     GenAI.GEN_AI_TOOL_CALL_ARGUMENTS,
                     dump_tool(action_arguments(action)),
@@ -846,7 +843,7 @@ class EnvStepWrapper:
                 span.set_status(Status(StatusCode.ERROR, fail_error))
 
             if capture_message_content():
-                set_content_attribute(
+                content.set_content_attribute(
                     span,
                     GenAI.GEN_AI_TOOL_CALL_RESULT,
                     dump_tool(
