@@ -239,19 +239,15 @@ Console 导出用于本地检查；生产环境按所需信号配置 OTLP 等导
      - 有
      - ``true``
 
-``OTEL_INSTRUMENTATION_GENAI_MESSAGE_CONTENT_MAX_LENGTH``\ （工具入参和返回值长度）
+``OTEL_INSTRUMENTATION_GENAI_MESSAGE_CONTENT_MAX_LENGTH``\ （工具参数和结果长度）
 
-仅限制 Span 上的 ``gen_ai.tool.call.arguments`` 和 ``gen_ai.tool.call.result``。
-例如设为 ``4096`` 时，工具入参和返回值各有
-``4096`` 个字符的额度。超长文本截断。已序列化的 JSON 仅移除字符串外的空白，仍超限则省略。
-处理结果和原始长度单独记录，如 ``loongsuite.tool.call.result.limit_action``
-（``truncated`` 或 ``omitted``）和 ``loongsuite.tool.call.result.original_length``。
+按字符分别限制 Span 上的 ``gen_ai.tool.call.arguments`` 和 ``gen_ai.tool.call.result``。
+此项不会开启正文采集，也不影响模型消息和 Event。
 
-未设置或留空沿用各插桩原有行为。``unlimited`` 仅解除 LoongSuite 的长度限制。
-设置正整数或 ``unlimited`` 后，工具入参或返回值若因循环引用等原因无法序列化为 JSON，
-则仅省略该字段并标记 ``omitted``，不记录无法确定的原始长度。
-此项不启用正文采集，也不改变模型消息、系统指令、Chain 输入输出或结构化 Event。
-显式设置的 ``ALGOTUNE_OTEL_MAX_CONTENT_LENGTH`` 仍然生效，公共上限同时约束最终属性。
+- 未设置或留空时，沿用各插桩的原有行为。
+- 设为正整数时，超长文本会被截断，JSON 去除多余空白后仍超限则省略整个字段。
+- ``unlimited`` 取消默认长度限制，显式设置的 ``ALGOTUNE_OTEL_MAX_CONTENT_LENGTH`` 仍然生效。
+- 其他取值会触发一次警告，随后沿用原有行为。
 
 ``OTEL_INSTRUMENTATION_GENAI_EMIT_EVENT``\ （GenAI Event）
 
@@ -320,9 +316,13 @@ Console 导出用于本地检查；生产环境按所需信号配置 OTLP 等导
 
 自定义属性使用自己的命名空间（如 ``biz.*``），不要覆盖 ``gen_ai.*`` 等内置语义。
 值应为 OpenTelemetry 属性支持的字符串、布尔、整数、浮点或同类型的一维序列，
-不要直接传字典、嵌套对象或 ``None``。``attributes`` 没有正文开关或自动脱敏保护：
-将文档、提示词、工具结果写到这里会绕过 ``NO_CONTENT``，也可能造成无界载荷。
-正文使用下列内置字段；自定义属性只放经过筛选、有界的业务元数据。
+不要直接传字典、嵌套对象或 ``None``。``NO_CONTENT`` 不会过滤 ``biz.*`` 等业务属性，
+也不会自动脱敏。正文使用下列内置字段，自定义属性只放经过筛选、有界的业务元数据。
+
+仅当 ``OTEL_INSTRUMENTATION_GENAI_MESSAGE_CONTENT_MAX_LENGTH`` 设为正整数或 ``unlimited`` 时，
+``execute_tool`` 才会对 ``attributes`` 中的 ``gen_ai.tool.call.arguments`` 和
+``gen_ai.tool.call.result`` 执行与内置字段相同的采集和长度检查。
+
 LLM 的额外指标维度有单独的 ``metric_attributes``，只能使用低基数值。
 
 3.2. 操作与字段速查
@@ -488,6 +488,10 @@ Token 数可缺省。维度由实际向量长度获得，不向遥测写入整�
     )
     with handler.execute_tool(invocation) as inv:
         inv.tool_call_result = get_weather(city="Beijing")
+
+工具结果因超限被截断时，``loongsuite.tool.call.result.limit_action`` 为 ``truncated``，
+被省略时为 ``omitted``。``loongsuite.tool.call.result.original_length`` 记录原始字符数。
+工具参数使用对应的 ``loongsuite.tool.call.arguments.*`` 属性。
 
 当工具确实加载某个 skill 时，可以在构造 ``ExecuteToolInvocation`` 时附带
 ``skill_name``、``skill_id``、``skill_description``、``skill_version``，分别写入
