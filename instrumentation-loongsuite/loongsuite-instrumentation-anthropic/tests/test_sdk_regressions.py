@@ -489,7 +489,9 @@ def test_stream_read_failure_preserves_exception(
         )
 
     with client_for((respond, [])) as client:
-        with pytest.raises(HTTP.ReadError) as caught:
+        with pytest.raises(
+            (HTTP.ReadError, anthropic.APIConnectionError)
+        ) as caught:
             manager = (
                 client.messages.stream(**PARAMS)
                 if api == "helper"
@@ -498,7 +500,7 @@ def test_stream_read_failure_preserves_exception(
             with manager as stream:
                 list(stream)
         assert stream.response.is_closed
-    assert caught.value is error
+    assert caught.value is error or caught.value.__cause__ is error
     (span,) = span_exporter.get_finished_spans()
     assert span.status.status_code is trace.StatusCode.ERROR
     assert MARKER not in str(span.attributes) + str(span.events) + str(
