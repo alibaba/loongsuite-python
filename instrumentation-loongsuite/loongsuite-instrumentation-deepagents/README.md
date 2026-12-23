@@ -52,5 +52,14 @@ skill directory is recorded as a normal file read, not as a skill load.
 
 ## Compatibility
 
-- `deepagents >= 0.6.0, < 0.7.0`
+- `deepagents >= 0.6.0, < 0.8.0`
 - Python 3.11+
+
+Deep Agents Code and Talon use the same `create_deep_agent` entry point.
+For example, `deepagents-code==0.1.69` pins `deepagents==0.7.14` and can run
+alongside `deepagents-talon==0.0.6` on Python 3.12. Install the instrumentation
+in the environment that runs the agent. These two applications are optional.
+
+To capture model messages, tool arguments, and tool results on spans, set
+`OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=SPAN_ONLY` before startup.
+Enable content capture only when the data is safe to export.
