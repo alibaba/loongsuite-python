@@ -29,6 +29,7 @@ Uses two complementary strategies:
 
 from __future__ import annotations
 
+import json
 import sys
 import types
 from typing import Any
@@ -2719,10 +2720,26 @@ class TestHandleCommandContentCapture:
     """Tests HandleCommandWrapper with OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT
     enabled to cover tool_call_arguments and tool_call_result attribute lines."""
 
-    @pytest.mark.parametrize("limit", ["8", "256", "unlimited"])
-    def test_tool_content_limit(self, _otel, monkeypatch, request, limit):
-        if limit != "8":
-            monkeypatch.setenv("ALGOTUNE_OTEL_MAX_CONTENT_LENGTH", "8")
+    @pytest.mark.parametrize(
+        "limit, local",
+        [
+            ("8", None),
+            ("256", "8"),
+            ("unlimited", "8"),
+            ("8", "0"),
+            ("unlimited", "0"),
+            ("unlimited", None),
+        ],
+    )
+    def test_tool_content_limit(
+        self, _otel, monkeypatch, request, limit, local
+    ):
+        if local is None:
+            monkeypatch.delenv(
+                "ALGOTUNE_OTEL_MAX_CONTENT_LENGTH", raising=False
+            )
+        else:
+            monkeypatch.setenv("ALGOTUNE_OTEL_MAX_CONTENT_LENGTH", local)
         monkeypatch.setenv(
             "OTEL_INSTRUMENTATION_GENAI_MESSAGE_CONTENT_MAX_LENGTH", limit
         )
@@ -2742,6 +2759,16 @@ class TestHandleCommandContentCapture:
         actual = wrapper(lambda *_: result, CommandHandlers(), (command,), {})
         assert actual is result
         attrs = exporter.get_finished_spans()[0].attributes
+        if local == "0":
+            assert attrs["gen_ai.tool.call.arguments"] == ""
+            assert attrs["gen_ai.tool.call.result"] == ""
+            return
+        if local is None and limit == "unlimited":
+            assert (
+                json.loads(attrs["gen_ai.tool.call.arguments"]) == command.args
+            )
+            assert attrs["gen_ai.tool.call.result"] == result["message"]
+            return
         assert "gen_ai.tool.call.arguments" not in attrs
         assert (
             attrs["loongsuite.tool.call.arguments.limit_action"] == "omitted"

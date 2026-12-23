@@ -90,7 +90,7 @@ def content_attributes(
     # GenAI Util already emits compact JSON. Adapters may pass JSON strings
     # with whitespace, or plain text in the same field.
     structured = compact_json
-    if not structured and value.lstrip().startswith(("{", "[", '"')):
+    if not structured:
         try:
             # Validate without converting numbers or serializing a lossy dict.
             json.loads(value, parse_int=str, parse_float=str)

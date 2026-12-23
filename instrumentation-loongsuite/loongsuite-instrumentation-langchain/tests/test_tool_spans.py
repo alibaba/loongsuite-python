@@ -156,14 +156,33 @@ def test_non_json_tool_result_is_omitted(
     _assert_result_omitted(attrs)
 
 
-def test_oversized_number_is_omitted(
-    instrument, span_exporter, set_content_limit
+@pytest.mark.parametrize(
+    "value, limit",
+    [
+        (123456, "3"),
+        (1.23e20, "4"),
+        ("1.23e+20", "4"),
+        ("true", "3"),
+        ("false", "3"),
+        ("null", "3"),
+    ],
+)
+def test_oversized_json_scalar_is_omitted(
+    instrument, span_exporter, set_content_limit, value, limit
 ):
-    set_content_limit("3")
-    assert add_numbers.invoke({"a": 123455, "b": 1}) == 123456
+    set_content_limit(limit)
+
+    @tool
+    def lookup(key: str):
+        """Return a scalar or its JSON representation."""
+        return value
+
+    assert lookup.invoke({"key": "x"}) == value
     attrs = _find_tool_spans(span_exporter)[-1].attributes
     _assert_result_omitted(attrs)
-    assert attrs["loongsuite.tool.call.result.original_length"] == 6
+    assert attrs["loongsuite.tool.call.result.original_length"] == len(
+        str(value)
+    )
 
 
 class TestToolInputOutputContent:
