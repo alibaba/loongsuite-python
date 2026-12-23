@@ -116,8 +116,9 @@ def test_custom_tool_fields_respect_limit(monkeypatch, limit, mode):
         tool.tool_call_result = {"long": True}
         tool.attributes = custom.copy()
 
-    [span] = exporter.get_finished_spans()
-    attrs = span.attributes
+    spans = exporter.get_finished_spans()
+    assert len(spans) == 1
+    attrs = spans[0].attributes
     provider.shutdown()
     assert tool.attributes == custom
     assert attrs["custom"] == "unchanged"
