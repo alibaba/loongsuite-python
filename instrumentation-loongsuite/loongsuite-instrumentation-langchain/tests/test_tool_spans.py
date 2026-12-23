@@ -138,6 +138,26 @@ def test_tool_result_limit(
             assert json.loads(attrs[GEN_AI_TOOL_CALL_RESULT]) == value
 
 
+def test_json_result_compaction(instrument, span_exporter, set_content_limit):
+    set_content_limit("7")
+
+    @tool
+    def lookup(key: str):
+        """Return a pre-serialized JSON result."""
+        return value
+
+    value = '{"a": 1}'
+    assert lookup.invoke({"key": "x"}) == value
+    attrs = _find_tool_spans(span_exporter)[-1].attributes
+    assert attrs[GEN_AI_TOOL_CALL_RESULT] == '{"a":1}'
+
+    value = json.dumps([12345] * 10_000)
+    assert lookup.invoke({"key": "x"}) == value
+    attrs = _find_tool_spans(span_exporter)[-1].attributes
+    _assert_result_omitted(attrs)
+    assert attrs["loongsuite.tool.call.result.original_length"] == len(value)
+
+
 @pytest.mark.parametrize("limit", ["32", "unlimited"])
 def test_non_json_tool_result_is_omitted(
     instrument, span_exporter, set_content_limit, limit

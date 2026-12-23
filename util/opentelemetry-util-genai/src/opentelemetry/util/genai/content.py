@@ -31,8 +31,15 @@ from opentelemetry.util.genai.extended_environment_variables import (
 )
 from opentelemetry.util.genai.types import ContentCapturingMode
 
-# Match quoted strings as a unit so only insignificant whitespace is removed.
-_JSON_TOKEN = re.compile(r'("(?:[^"\\]*\\.)*[^"\\]*")|[ \t\r\n]+')
+# Exclude ordinary text such as "[INFO] ..." before scanning a JSON prefix.
+_JSON_START = re.compile(
+    r'[ \t\r\n]*(?:"|\{[ \t\r\n]*["}]|'
+    r'\[[ \t\r\n]*(?:["{\[\]0-9-]|true|false|null))'
+)
+_JSON_SCALAR = re.compile(
+    r"[ \t\r\n]*(true|false|null|-?(?:0|[1-9][0-9]*)"
+    r"(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)[ \t\r\n]*"
+)
 
 _TOOL_KEYS = (
     "gen_ai.tool.call.arguments",
@@ -72,6 +79,42 @@ def captures_span_content() -> bool:
     )
 
 
+def _compact_json(value: str, limit: int) -> str | None:
+    """Return compact JSON, None for overflow, or raise ValueError for text."""
+    if not _JSON_START.match(value):
+        scalar = _JSON_SCALAR.fullmatch(value)
+        if not scalar:
+            raise ValueError
+        start, end = scalar.span(1)
+        return value[start:end] if end - start <= limit else None
+
+    # Stop at the first character over budget, even inside a quoted string.
+    parts: list[str] = []
+    quoted = escaped = False
+    for char in value:
+        if not quoted and char in " \t\r\n":
+            continue
+        if len(parts) == limit:
+            # A JSON prefix followed by prose is still plain text.
+            end = len(value) - 1
+            while value[end] in " \t\r\n":
+                end -= 1
+            if value[end] != {"[": "]", "{": "}", '"': '"'}[parts[0]]:
+                raise ValueError
+            return None
+        parts.append(char)
+        if escaped:
+            escaped = False
+        elif char == '"':
+            quoted = not quoted
+        elif quoted and char == "\\":
+            escaped = True
+
+    # Only materialize a parse tree for a value small enough to export.
+    json.loads(value, parse_int=str, parse_float=str)
+    return "".join(parts)
+
+
 def content_attributes(
     key: str, value: Any, *, compact_json: bool = False, local_limit: int = 0
 ) -> dict[str, Any]:
@@ -92,15 +135,13 @@ def content_attributes(
     structured = compact_json
     if not structured:
         try:
-            # Validate without converting numbers or serializing a lossy dict.
-            json.loads(value, parse_int=str, parse_float=str)
+            compact = _compact_json(value, limit)
         except RecursionError:
             structured = True
         except ValueError:
             pass
         else:
-            compact = _JSON_TOKEN.sub(r"\1", value)
-            if len(compact) <= limit:
+            if compact is not None:
                 return {key: compact}
             structured = True
 

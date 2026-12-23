@@ -731,13 +731,16 @@ class HandleCommandWrapper:
                     span.set_status(Status(StatusCode.ERROR, "command failed"))
 
                 if OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT:
-                    msg = result.get("message")
-                    if msg:
-                        _set_tool_content(
-                            span,
-                            GenAI.GEN_AI_TOOL_CALL_RESULT,
-                            msg,
-                        )
+                    try:
+                        msg = result.get("message")
+                        if msg:
+                            _set_tool_content(
+                                span,
+                                GenAI.GEN_AI_TOOL_CALL_RESULT,
+                                msg,
+                            )
+                    except Exception:  # noqa: BLE001
+                        pass
 
                 # Best-effort snapshot detection (only present for ``edit``).
                 data = result.get("data")

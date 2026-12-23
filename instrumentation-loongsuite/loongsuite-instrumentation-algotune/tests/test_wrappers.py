@@ -2720,6 +2720,20 @@ class TestHandleCommandContentCapture:
     """Tests HandleCommandWrapper with OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT
     enabled to cover tool_call_arguments and tool_call_result attribute lines."""
 
+    @pytest.fixture
+    def capture_tool_content(self, monkeypatch, request, limit):
+        monkeypatch.delenv("ALGOTUNE_OTEL_MAX_CONTENT_LENGTH", raising=False)
+        monkeypatch.setenv(
+            "OTEL_INSTRUMENTATION_GENAI_MESSAGE_CONTENT_MAX_LENGTH", limit
+        )
+        get_content_length_limit.cache_clear()
+        request.addfinalizer(get_content_length_limit.cache_clear)
+        monkeypatch.setattr(
+            _wrappers_module,
+            "OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT",
+            True,
+        )
+
     @pytest.mark.parametrize(
         "limit, local",
         [
@@ -2732,24 +2746,10 @@ class TestHandleCommandContentCapture:
         ],
     )
     def test_tool_content_limit(
-        self, _otel, monkeypatch, request, limit, local
+        self, _otel, capture_tool_content, limit, local, monkeypatch
     ):
-        if local is None:
-            monkeypatch.delenv(
-                "ALGOTUNE_OTEL_MAX_CONTENT_LENGTH", raising=False
-            )
-        else:
+        if local is not None:
             monkeypatch.setenv("ALGOTUNE_OTEL_MAX_CONTENT_LENGTH", local)
-        monkeypatch.setenv(
-            "OTEL_INSTRUMENTATION_GENAI_MESSAGE_CONTENT_MAX_LENGTH", limit
-        )
-        get_content_length_limit.cache_clear()
-        request.addfinalizer(get_content_length_limit.cache_clear)
-        monkeypatch.setattr(
-            _wrappers_module,
-            "OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT",
-            True,
-        )
         tracer, exporter = _otel
         command = types.SimpleNamespace(
             command="edit", args={"code": "x" * 5000}
@@ -2775,6 +2775,28 @@ class TestHandleCommandContentCapture:
         )
         assert attrs["gen_ai.tool.call.result"] == "y" * 8
         assert attrs["loongsuite.tool.call.result.original_length"] == 5000
+
+    @pytest.mark.parametrize("limit", ["8", "unlimited"])
+    def test_result_capture_failure(self, _otel, capture_tool_content, limit):
+        class Unserializable:
+            def __str__(self):
+                raise ValueError("cannot serialize")
+
+        tracer, exporter = _otel
+        wrapper = HandleCommandWrapper(tracer)
+        args = (types.SimpleNamespace(command="edit", args={}),)
+        result = {"success": True, "message": Unserializable()}
+        assert (
+            wrapper(lambda *_: result, CommandHandlers(), args, {}) is result
+        )
+        attrs = exporter.get_finished_spans()[0].attributes
+        assert attrs["algo.command.success"] is True
+        assert "gen_ai.tool.call.result" not in attrs
+
+        error = RuntimeError("command failed")
+        with pytest.raises(RuntimeError) as caught:
+            wrapper(mock.Mock(side_effect=error), CommandHandlers(), args, {})
+        assert caught.value is error
 
     def test_tool_args_captured(self, _otel):
         tracer, exporter = _otel

@@ -12,6 +12,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from unittest.mock import patch
+
 import pytest
 
 from opentelemetry.sdk.trace import TracerProvider
@@ -185,6 +187,27 @@ def test_only_tool_fields_are_limited(monkeypatch):
             "loongsuite.tool.call.arguments.original_length": 4,
         }
     }
+
+
+def test_oversized_json_skips_decoding(monkeypatch):
+    monkeypatch.setenv(LENGTH, "8")
+    value = "[12345, 12345]"
+    with patch.object(content, "json") as decoder:
+        attrs = content_attributes("gen_ai.tool.call.result", value)
+    decoder.loads.assert_not_called()
+    assert attrs == {
+        "loongsuite.tool.call.result.limit_action": "omitted",
+        "loongsuite.tool.call.result.original_length": len(value),
+    }
+
+
+@pytest.mark.parametrize(
+    "value", ["[INFO] status", "[123] status", "12345 items", "{'a': 1}"]
+)
+def test_json_like_text_is_truncated(monkeypatch, value):
+    monkeypatch.setenv(LENGTH, "4")
+    key = "gen_ai.tool.call.result"
+    assert content_attributes(key, value)[key] == value[:4]
 
 
 def test_compaction_preserves_json_tokens(monkeypatch):
