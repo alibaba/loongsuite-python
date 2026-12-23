@@ -22,11 +22,16 @@ from langchain_core.callbacks import CallbackManagerForLLMRun
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import (
     AIMessage,
+    AIMessageChunk,
     BaseMessage,
     HumanMessage,
     SystemMessage,
 )
-from langchain_core.outputs import ChatGeneration, ChatResult
+from langchain_core.outputs import (
+    ChatGeneration,
+    ChatGenerationChunk,
+    ChatResult,
+)
 
 from opentelemetry.semconv._incubating.attributes import (
     gen_ai_attributes as GenAIAttributes,
@@ -101,6 +106,26 @@ def _find_chat_spans(span_exporter):
 
 
 class TestLLMSpanCreation:
+    @pytest.mark.parametrize("served", ["served-model", None])
+    def test_streamed_response_model(self, instrument, span_exporter, served):
+        class StreamingModel(FakeChatModel):
+            def _stream(self, messages, **kwargs):
+                metadata = {"model_name": served} if served else {}
+                yield ChatGenerationChunk(message=AIMessageChunk(content="o"))
+                yield ChatGenerationChunk(
+                    message=AIMessageChunk(
+                        content="k", response_metadata=metadata
+                    )
+                )
+
+        llm = StreamingModel(model_name="request-alias")
+        list(llm.stream([HumanMessage(content="Hi")]))
+        spans = _find_chat_spans(span_exporter)
+        assert len(spans) == 1
+        attrs = spans[0].attributes
+        assert attrs[GenAIAttributes.GEN_AI_REQUEST_MODEL] == "request-alias"
+        assert attrs.get(GenAIAttributes.GEN_AI_RESPONSE_MODEL) == served
+
     def test_chat_model_creates_span(self, instrument, span_exporter):
         llm = FakeChatModel()
         result = llm.invoke([HumanMessage(content="Hi")])
