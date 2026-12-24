@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+## Version 0.10.0 (2026-12-24)
+
 ### Added
 
 - Test on Python 3.15 and add the Python 3.15 classifier.
