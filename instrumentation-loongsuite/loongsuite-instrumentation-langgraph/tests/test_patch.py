@@ -18,8 +18,10 @@ patched by the LangGraphInstrumentor.
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any, Sequence
 
+from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.language_models import FakeListChatModel
 from langchain_core.messages import AIMessage
 from langchain_core.tools import tool
@@ -32,6 +34,7 @@ from opentelemetry.instrumentation.langgraph.internal.patch import (
     _get_graph_agent_semantics,
     _inject_agent_semantics,
     _inject_react_metadata,
+    _is_react_graph,
 )
 
 # ---------------------------------------------------------------------------
@@ -76,10 +79,11 @@ def _build_react_agent(**extra_kwargs: Any):
 class TestCreateReactAgentPatch:
     """Verify that instrumenting patches ``create_react_agent``."""
 
-    def test_patch_adds_react_flag(self, instrument):
-        """The compiled graph has ``_loongsuite_react_agent = True``."""
+    def test_patch_recognises_react_graph(self, instrument):
+        """ReAct detection does not add a graph constructor argument."""
         graph = _build_react_agent()
-        assert getattr(graph, "_loongsuite_react_agent", False) is True
+        assert _is_react_graph(graph)
+        assert REACT_AGENT_METADATA_KEY not in vars(graph)
 
     def test_patch_does_not_override_default_name(self, instrument):
         """The original graph name is preserved when no explicit name
@@ -87,24 +91,23 @@ class TestCreateReactAgentPatch:
         """
         graph = _build_react_agent()
         assert graph.name != ""
-        assert getattr(graph, "_loongsuite_react_agent", False) is True
+        assert _is_react_graph(graph)
 
     def test_patch_preserves_explicit_name(self, instrument):
         """When the caller provides an explicit *name*, it is preserved."""
         graph = _build_react_agent(name="my_custom_agent")
         assert graph.name == "my_custom_agent"
-        assert getattr(graph, "_loongsuite_react_agent", False) is True
+        assert _is_react_graph(graph)
 
     def test_uninstrument_restores_original(self):
-        """After ``uninstrument()``, ``create_react_agent`` returns an
-        unpatched graph (no ``_loongsuite_react_agent`` attribute).
-        """
+        """Uninstrumenting forgets existing builders and stops tracking new ones."""
         instrumentor = LangGraphInstrumentor()
         instrumentor.instrument()
+        graph = _build_react_agent()
         instrumentor.uninstrument()
 
-        graph = _build_react_agent()
-        assert not getattr(graph, "_loongsuite_react_agent", False)
+        assert not _is_react_graph(graph)
+        assert not _is_react_graph(_build_react_agent())
 
     def test_double_instrument_is_safe(self):
         """Calling ``instrument()`` twice does not break the wrapper."""
@@ -113,7 +116,7 @@ class TestCreateReactAgentPatch:
         try:
             instrumentor.instrument()
             graph = _build_react_agent()
-            assert getattr(graph, "_loongsuite_react_agent", False) is True
+            assert _is_react_graph(graph)
         finally:
             instrumentor.uninstrument()
 
@@ -149,6 +152,55 @@ class TestPregelStreamPatch:
             f"{[s.name for s in spans]}"
         )
 
+    def test_with_config_preserves_react_spans_and_metadata(
+        self, instrument, span_exporter
+    ):
+        class Capture(BaseCallbackHandler):
+            metadata = None
+
+            def on_chain_start(
+                self,
+                serialized,
+                inputs,
+                *,
+                parent_run_id=None,
+                metadata=None,
+                **kwargs,
+            ):
+                if parent_run_id is None:
+                    self.metadata = metadata
+
+        graph = _build_react_agent()
+        first = graph.with_config({"metadata": {"tenant": "demo"}})
+        configured = first.with_config({"metadata": {"request": "example"}})
+        capture = Capture()
+        configured.invoke(
+            {"messages": [("user", "hello")]}, {"callbacks": [capture]}
+        )
+
+        assert capture.metadata["tenant"] == "demo"
+        assert capture.metadata["request"] == "example"
+        assert capture.metadata[REACT_AGENT_METADATA_KEY] is True
+        assert REACT_AGENT_METADATA_KEY not in configured.config["metadata"]
+        assert "request" not in first.config["metadata"]
+        spans = span_exporter.get_finished_spans()
+        assert (
+            sum(s.attributes.get("gen_ai.span.kind") == "AGENT" for s in spans)
+            == 1
+        )
+
+    def test_ainvoke_on_configured_react_agent(
+        self, instrument, span_exporter
+    ):
+        graph = _build_react_agent().with_config({"tags": ["example"]})
+        asyncio.run(graph.ainvoke({"messages": [("user", "hello")]}))
+
+        spans = span_exporter.get_finished_spans()
+        assert (
+            sum(s.attributes.get("gen_ai.span.kind") == "AGENT" for s in spans)
+            == 1
+        )
+
     def test_no_metadata_for_plain_graph(self, instrument):
         """A plain (non-ReAct) graph should NOT have the metadata flag."""
         from langgraph.graph import StateGraph  # noqa: PLC0415
@@ -162,7 +214,9 @@ class TestPregelStreamPatch:
         builder.set_finish_point("node")
         plain_graph = builder.compile()
 
-        assert not getattr(plain_graph, "_loongsuite_react_agent", False)
+        assert not _is_react_graph(plain_graph)
+        setattr(plain_graph, REACT_AGENT_METADATA_KEY, True)
+        assert _is_react_graph(plain_graph)
 
     def test_metadata_injection_is_copy_on_write(self):
         callback = object()

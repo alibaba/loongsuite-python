@@ -18,10 +18,10 @@ All wrappers follow the ``wrapt`` convention::
 
     def wrapper(wrapped, instance, args, kwargs) -> ...
 
-Three patch targets:
+Patch targets:
 
-1. ``create_react_agent`` — sets ``_loongsuite_react_agent = True`` on the
-   compiled ``CompiledStateGraph`` so downstream instrumentation recognises it.
+1. ``create_react_agent`` — tracks the builder shared by a compiled
+   ReAct graph and its configured copies.
 
 2. ``Pregel.stream`` / ``Pregel.astream`` — injects
    either the existing ReAct marker or an opt-in harness's framework and
@@ -33,12 +33,17 @@ from __future__ import annotations
 
 import logging
 from typing import Any
+from weakref import WeakSet
 
 logger = logging.getLogger(__name__)
 
 AGENT_FRAMEWORK_METADATA_KEY = "_loongsuite_agent_framework"
 AGENT_STEP_NODE_METADATA_KEY = "_loongsuite_agent_step_node"
 REACT_AGENT_METADATA_KEY = "_loongsuite_react_agent"
+
+# Pregel.copy() passes instance attributes back to the graph constructor.
+# The builder is shared by configured copies and lives as long as the graph.
+_react_builders: WeakSet[Any] = WeakSet()
 
 
 # ---------------------------------------------------------------------------
@@ -49,20 +54,24 @@ REACT_AGENT_METADATA_KEY = "_loongsuite_react_agent"
 def _create_react_agent_wrapper(
     wrapped: Any, _instance: Any, args: Any, kwargs: Any
 ) -> Any:
-    """``wrapt`` wrapper for ``create_react_agent``.
-
-    Calls the original function, then marks the returned graph with
-    ``_loongsuite_react_agent = True``.
-    """
+    """Remember ReAct graphs without adding constructor arguments."""
     graph = wrapped(*args, **kwargs)
-    setattr(graph, REACT_AGENT_METADATA_KEY, True)
-    logger.debug(
-        "[INSTRUMENTATION] create_react_agent patched graph: name=%r, %s=%r",
-        getattr(graph, "name", None),
-        REACT_AGENT_METADATA_KEY,
-        True,
-    )
+    try:
+        _react_builders.add(graph.builder)
+    except (AttributeError, TypeError):
+        logger.debug("Cannot track ReAct graph builder", exc_info=True)
     return graph
+
+
+def _is_react_graph(graph: Any) -> bool:
+    # LangChain and DeepAgents also mark graphs via the original attribute.
+    if getattr(graph, REACT_AGENT_METADATA_KEY, False):
+        return True
+    try:
+        return getattr(graph, "builder", None) in _react_builders
+    except TypeError:
+        # A custom Pregel subclass may have an unhashable builder.
+        return False
 
 
 # ---------------------------------------------------------------------------
@@ -95,9 +104,14 @@ def _copy_config_and_metadata(
     return config, dict(config.get("metadata") or {})
 
 
-def _inject_react_metadata(config: Any) -> Any:
+def _inject_react_metadata(config: Any, graph: Any = None) -> Any:
     """Return a new config carrying the existing prebuilt ReAct marker."""
     config, metadata = _copy_config_and_metadata(config)
+    # LangGraph 0.5 replaces bound metadata when call metadata is nonempty.
+    # Injecting just our flag must not hide metadata supplied by with_config().
+    if not metadata:
+        bound = getattr(graph, "config", None) or {}
+        metadata.update(bound.get("metadata") or {})
     metadata.setdefault(REACT_AGENT_METADATA_KEY, True)
     config["metadata"] = metadata
     return config
@@ -129,8 +143,8 @@ def _stream_wrapper(wrapped: Any, instance: Any, args: Any, kwargs: Any):  # typ
     semantics = _get_graph_agent_semantics(instance)
     if semantics is not None:
         args, kwargs = _rewrite_config(args, kwargs, semantics)
-    elif getattr(instance, REACT_AGENT_METADATA_KEY, False):
-        args, kwargs = _rewrite_config(args, kwargs)
+    elif _is_react_graph(instance):
+        args, kwargs = _rewrite_config(args, kwargs, graph=instance)
     yield from wrapped(*args, **kwargs)
 
 
@@ -141,8 +155,8 @@ async def _astream_wrapper(
     semantics = _get_graph_agent_semantics(instance)
     if semantics is not None:
         args, kwargs = _rewrite_config(args, kwargs, semantics)
-    elif getattr(instance, REACT_AGENT_METADATA_KEY, False):
-        args, kwargs = _rewrite_config(args, kwargs)
+    elif _is_react_graph(instance):
+        args, kwargs = _rewrite_config(args, kwargs, graph=instance)
     async for chunk in wrapped(*args, **kwargs):
         yield chunk
 
@@ -151,20 +165,18 @@ def _rewrite_config(
     args: tuple[Any, ...],
     kwargs: dict[str, Any],
     semantics: tuple[str, str] | None = None,
+    *,
+    graph: Any = None,
 ) -> tuple[tuple[Any, ...], dict[str, Any]]:
     """Extract ``config`` from *args*/*kwargs*, inject metadata, put it back."""
+    config = args[1] if len(args) > 1 else kwargs.get("config")
+    config = (
+        _inject_agent_semantics(config, semantics)
+        if semantics is not None
+        else _inject_react_metadata(config, graph)
+    )
     if len(args) > 1:
-        config = (
-            _inject_agent_semantics(args[1], semantics)
-            if semantics is not None
-            else _inject_react_metadata(args[1])
-        )
         args = (args[0], config) + args[2:]
     else:
-        config = (
-            _inject_agent_semantics(kwargs.get("config"), semantics)
-            if semantics is not None
-            else _inject_react_metadata(kwargs.get("config"))
-        )
         kwargs = {**kwargs, "config": config}
     return args, kwargs

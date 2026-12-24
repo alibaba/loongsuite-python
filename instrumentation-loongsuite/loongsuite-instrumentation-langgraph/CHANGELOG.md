@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Fix `with_config()` raising `TypeError` on instrumented ReAct agents.
+  Configured copies retain ReAct tracing and user metadata.
 - Do not persist LangChain default recursion_limit=25 into call config during
   metadata injection; fallback to graph-configured recursion limit if not
   specified by caller.
