@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### Added
+
+- Support DeepAgents 0.7.x in automatic and manual instrumentation while
+  retaining support for 0.6.x.
+
 ### Fixed
 
 - Preserve graph recursion_limit when caller does not pass recursion_limit,

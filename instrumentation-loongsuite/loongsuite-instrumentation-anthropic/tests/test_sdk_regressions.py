@@ -470,10 +470,7 @@ def test_uninstrument_restores_both_entry_points(
     assert not span_exporter.get_finished_spans()
 
 
-@pytest.mark.parametrize("api", ["raw", "helper"])
-def test_stream_read_failure_preserves_exception(
-    api, instrument_no_content, span_exporter, log_exporter
-):
+def _stream_read_error_type(api):
     error = HTTP.ReadError(MARKER)
 
     class BrokenStream(HTTP.SyncByteStream):
@@ -500,7 +497,21 @@ def test_stream_read_failure_preserves_exception(
             with manager as stream:
                 list(stream)
         assert stream.response.is_closed
-    assert caught.value is error or caught.value.__cause__ is error
+    if isinstance(caught.value, anthropic.APIConnectionError):
+        assert caught.value.__cause__ is error
+    else:
+        assert caught.value is error
+    return type(caught.value)
+
+
+@pytest.mark.parametrize("api", ["raw", "helper"])
+def test_stream_read_failure_preserves_exception(
+    api, instrument_no_content, span_exporter, log_exporter
+):
+    # Newer SDKs wrap transport errors. Match the installed SDK's behavior.
+    with suppress_instrumentation():
+        expected = _stream_read_error_type(api)
+    assert _stream_read_error_type(api) is expected
     (span,) = span_exporter.get_finished_spans()
     assert span.status.status_code is trace.StatusCode.ERROR
     assert MARKER not in str(span.attributes) + str(span.events) + str(

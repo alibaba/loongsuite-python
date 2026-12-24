@@ -35,7 +35,7 @@ dependencies = [
 
 [project.optional-dependencies]
 instruments = [
-  "deepagents >= 0.6.0, < 0.7.0",
+  "deepagents >= 0.6.0, < 0.8.0",
 ]
 
 [project.entry-points.opentelemetry_instrumentor]

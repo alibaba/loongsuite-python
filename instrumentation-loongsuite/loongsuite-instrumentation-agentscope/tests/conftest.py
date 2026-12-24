@@ -92,6 +92,7 @@ from opentelemetry.util.genai.environment_variables import (
 try:
     from opentelemetry.sdk._logs.export import InMemoryLogRecordExporter
 except ImportError:
+    # The AgentScope 1.x test environment uses OpenTelemetry SDK 1.37.
     from opentelemetry.sdk._logs.export import (
         InMemoryLogExporter as InMemoryLogRecordExporter,
     )
