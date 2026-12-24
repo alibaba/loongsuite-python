@@ -20,6 +20,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Recover the response model from generation message metadata when LangChain
   omits the model from `llm_output` in streaming responses
   ([#309](https://github.com/alibaba/loongsuite-python/issues/309)).
+- Preserve structured tool arguments as JSON on tool spans, including fields
+  named `input` or `query`
+  ([#310](https://github.com/alibaba/loongsuite-python/issues/310)).
 
 ## Version 0.9.0 (2026-09-07)
 
