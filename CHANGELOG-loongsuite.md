@@ -32,6 +32,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Build tag-triggered release artifacts from the tagged commit even when the
+  checkout has no local `main` branch.
+  ([#321](https://github.com/alibaba/loongsuite-python/issues/321))
 - Restore AgentScope and Anthropic CI coverage with newer OpenTelemetry and
   Anthropic SDKs. Run DeerFlow lint without fetching its test dependencies.
 

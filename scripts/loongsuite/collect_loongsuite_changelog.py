@@ -64,7 +64,7 @@ NO_CHANGELOG_ENTRIES_LINE = "There are no changelog entries for this release."
 def _unreleased_block_is_empty(
     lines: List[str], unreleased_line_index: int
 ) -> bool:
-    """True if the Unreleased section has no non-whitespace body (same bounds as _extract_unreleased)."""
+    """True if the Unreleased section has no non-whitespace body."""
     start = unreleased_line_index + 1
     end = len(lines)
     for j in range(start, len(lines)):
@@ -98,12 +98,11 @@ def _changelog_sources(repo: Path) -> List[Tuple[str, Path]]:
     return sources
 
 
-def _extract_unreleased(path: Path) -> Optional[str]:
-    """Extract the content between the Unreleased header and the next ## header."""
-    lines = path.read_text(encoding="utf-8").splitlines()
+def _extract_section(lines: List[str], header: re.Pattern) -> Optional[str]:
+    """Return the section body, or None when the heading is missing."""
     start = None
     for i, line in enumerate(lines):
-        if UNRELEASED_RE.match(line):
+        if header.match(line):
             start = i + 1
             break
 
@@ -116,7 +115,7 @@ def _extract_unreleased(path: Path) -> Optional[str]:
             end = i
             break
 
-    # Also match top-level `# Added` etc. that appear after Unreleased (formatting bug in root changelog)
+    # Normalize stray top-level headings inside changelog sections.
     content_lines = []
     for line in lines[start:end]:
         # Normalise stray top-level `# Foo` to `### Foo` inside an Unreleased block
@@ -124,8 +123,7 @@ def _extract_unreleased(path: Path) -> Optional[str]:
             line = "##" + line  # `# Added` -> `### Added`
         content_lines.append(line)
 
-    content = "\n".join(content_lines).strip()
-    return content if content else None
+    return "\n".join(content_lines).strip()
 
 
 def _collapse_link_linebreaks(text: str) -> str:
@@ -146,9 +144,14 @@ def _list_pypi_distribution_names(repo: Path) -> List[str]:
 
 
 def collect(
-    version: str, upstream_version: str, output: Path, repo: Path
+    version: str,
+    upstream_version: str,
+    output: Path,
+    repo: Path,
+    *,
+    prefer_archived: bool = False,
 ) -> None:
-    """Collect all Unreleased sections into a single release-notes file."""
+    """Collect changelog sections into a single release-notes file."""
     parts: List[str] = []
     parts.append(f"# loongsuite-python {version}\n")
     parts.append("## Installation\n")
@@ -177,8 +180,18 @@ def collect(
 
     found_any = False
     first = True
+    archived_header = re.compile(
+        rf"^##\s+Version\s+{re.escape(version)}\s+\(\d{{4}}-\d{{2}}-\d{{2}}\)\s*$"
+    )
     for label, path in _changelog_sources(repo):
-        content = _extract_unreleased(path)
+        lines = path.read_text(encoding="utf-8").splitlines()
+        content = (
+            _extract_section(lines, archived_header)
+            if prefer_archived
+            else None
+        )
+        if content is None:
+            content = _extract_section(lines, UNRELEASED_RE)
         if content:
             found_any = True
             content = _collapse_link_linebreaks(content)
@@ -200,7 +213,7 @@ def collect(
 def archive(version: str, repo: Path, date_str: Optional[str] = None) -> None:
     """Archive Unreleased sections in-place: insert a versioned header below Unreleased.
 
-    When the Unreleased body is empty (same criterion as _extract_unreleased), inserts
+    When the Unreleased body is empty, inserts
     NO_CHANGELOG_ENTRIES_LINE under the new version heading, with blank lines separating
     it from the version title and the following section.
     """
@@ -474,6 +487,11 @@ def main() -> None:
         help="Output file for --collect",
     )
     parser.add_argument(
+        "--prefer-archived",
+        action="store_true",
+        help="For --collect, prefer the archived section matching --version",
+    )
+    parser.add_argument(
         "--repo-root", default=str(REPO_ROOT), help="Repository root"
     )
     parser.add_argument(
@@ -493,7 +511,13 @@ def main() -> None:
     if args.collect:
         if not args.upstream_version:
             parser.error("--upstream-version is required for --collect")
-        collect(args.version, args.upstream_version, Path(args.output), repo)
+        collect(
+            args.version,
+            args.upstream_version,
+            Path(args.output),
+            repo,
+            prefer_archived=args.prefer_archived,
+        )
     elif args.archive:
         archive(args.version, repo, args.date)
     elif args.bump_dev:

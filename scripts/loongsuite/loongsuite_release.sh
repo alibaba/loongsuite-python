@@ -37,6 +37,9 @@
 #   --dry-run:
 #     Runs steps 2, 4-6, 9 only (no branch creation, no rename, no changelog archive, no commit, no release).
 #
+#   GitHub Actions tag push:
+#     Build from the verified event commit and generate release notes without modifying release refs.
+#
 # Usage:
 #   # Local dry run (validate build)
 #   ./scripts/loongsuite/loongsuite_release.sh -l 0.1.0 -u 0.60b1 --dry-run
@@ -136,9 +139,22 @@ RELEASE_NOTES_FILE="${REPO_ROOT}/dist/release-notes.md"
 DRYRUN_VENV="${REPO_ROOT}/.venv_loongsuite_dryrun"
 TODAY=$(date -u +%Y-%m-%d)
 
-MODE="RELEASE"
+FULL_RELEASE=false
+collect_args=()
 if [[ "$DRY_RUN" == "true" ]]; then
   MODE="DRY RUN"
+elif [[ "${GITHUB_EVENT_NAME:-}" == "push" && "${GITHUB_REF_TYPE:-}" == "tag" ]]; then
+  tag_ref=${GITHUB_SHA:?GITHUB_SHA is required for a tag build}
+  if ! tag_commit=$(git rev-parse --verify --end-of-options "${tag_ref}^{commit}") ||
+    [[ "$tag_commit" != "$(git rev-parse HEAD)" ]]; then
+    echo "ERROR: HEAD must match the tag commit ($tag_ref)" >&2
+    exit 1
+  fi
+  MODE="TAG BUILD"
+  collect_args+=(--prefer-archived)
+else
+  MODE="RELEASE"
+  FULL_RELEASE=true
 fi
 
 echo "=========================================="
@@ -147,8 +163,10 @@ echo "=========================================="
 echo "LoongSuite version: $LOONGSUITE_VERSION"
 echo "Upstream version:   $UPSTREAM_VERSION"
 echo "Repo root:          $REPO_ROOT"
-if [[ "$DRY_RUN" != "true" ]]; then
+if [[ "$FULL_RELEASE" == "true" ]]; then
   echo "Release branch:     $RELEASE_BRANCH"
+elif [[ "$MODE" == "TAG BUILD" ]]; then
+  echo "Tag commit:         $tag_commit"
 fi
 echo ""
 
@@ -161,14 +179,14 @@ python -m pip install -q -r pkg-requirements.txt 2>/dev/null || {
 echo "    OK"
 echo ""
 
-# ── Step 2: Create release branch (skip in dry-run) ────────────────────────
-if [[ "$DRY_RUN" != "true" ]]; then
+# ── Step 2: Create release branch for a full release ──────────────────────
+if [[ "$FULL_RELEASE" == "true" ]]; then
   echo ">>> Step 2: Creating release branch ${RELEASE_BRANCH}..."
   git checkout -b "$RELEASE_BRANCH" main
   echo "    OK: Branch $RELEASE_BRANCH created from main"
   echo ""
 else
-  echo ">>> Step 2: Skipped (dry-run mode)"
+  echo ">>> Step 2: Skipped ($MODE)"
   echo ""
 fi
 
@@ -277,15 +295,16 @@ python scripts/loongsuite/collect_loongsuite_changelog.py \
   --collect \
   --version "$LOONGSUITE_VERSION" \
   --upstream-version "$UPSTREAM_VERSION" \
-  --output "$RELEASE_NOTES_FILE"
+  --output "$RELEASE_NOTES_FILE" \
+  "${collect_args[@]}"
 
 echo "    OK: $RELEASE_NOTES_FILE"
 echo "    Preview:"
 head -30 "$RELEASE_NOTES_FILE" | sed 's/^/    /'
 echo ""
 
-# ── Step 8: Archive changelogs (skip in dry-run) ──────────────────────────
-if [[ "$DRY_RUN" != "true" ]]; then
+# ── Step 8: Archive changelogs for a full release ─────────────────────────
+if [[ "$FULL_RELEASE" == "true" ]]; then
   echo ">>> Step 8: Archiving changelogs (Unreleased -> Version $LOONGSUITE_VERSION)..."
   python scripts/loongsuite/collect_loongsuite_changelog.py \
     --archive \
@@ -294,12 +313,12 @@ if [[ "$DRY_RUN" != "true" ]]; then
   echo "    OK"
   echo ""
 else
-  echo ">>> Step 8: Skipped (dry-run mode)"
+  echo ">>> Step 8: Skipped ($MODE)"
   echo ""
 fi
 
-# ── Step 9: Commit & push release branch (skip in dry-run) ────────────────
-if [[ "$DRY_RUN" != "true" ]]; then
+# ── Step 9: Commit & push release branch for a full release ───────────────
+if [[ "$FULL_RELEASE" == "true" ]]; then
   echo ">>> Step 9: Running precommit checks..."
   tox -e precommit || echo "    WARN: precommit had issues, please review"
   echo ""
@@ -317,7 +336,7 @@ if [[ "$DRY_RUN" != "true" ]]; then
   echo "    OK"
   echo ""
 else
-  echo ">>> Step 9: Skipped (dry-run mode)"
+  echo ">>> Step 9: Skipped ($MODE)"
   echo ""
 fi
 
@@ -389,8 +408,8 @@ fi
 echo ""
 
 # ── Step 11: Create GitHub Release (optional) ─────────────────────────────
-if [[ "$DRY_RUN" == "true" || "$SKIP_GITHUB_RELEASE" == "true" ]]; then
-  echo ">>> Step 11: Skipped (dry-run or --skip-github-release)"
+if [[ "$FULL_RELEASE" != "true" || "$SKIP_GITHUB_RELEASE" == "true" ]]; then
+  echo ">>> Step 11: Skipped"
   echo ""
 else
   echo ">>> Step 11: Creating GitHub Release..."
@@ -412,8 +431,8 @@ else
 fi
 
 # ── Step 12: Create post-release PR to main ────────────────────────────
-if [[ "$DRY_RUN" == "true" || "$SKIP_POST_RELEASE_PR" == "true" ]]; then
-  echo ">>> Step 12: Skipped (dry-run or --skip-post-release-pr)"
+if [[ "$FULL_RELEASE" != "true" || "$SKIP_POST_RELEASE_PR" == "true" ]]; then
+  echo ">>> Step 12: Skipped"
   echo ""
 else
   echo ">>> Step 12: Creating post-release PR to main..."
