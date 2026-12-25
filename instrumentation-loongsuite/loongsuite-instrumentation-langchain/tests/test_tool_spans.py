@@ -113,6 +113,29 @@ class TestToolInputOutputContent:
             f"Expected 'echo: world' in tool.call.result, got: {tool_result}"
         )
 
+    @pytest.mark.parametrize(
+        "value, expected",
+        [
+            ([], "[]"),
+            ({}, "{}"),
+            (False, "false"),
+            (0, "0"),
+            ("", ""),
+            (None, ""),
+        ],
+    )
+    def test_falsy_tool_results(
+        self, instrument, span_exporter, value, expected
+    ):
+        @tool
+        def lookup(key: str):
+            """Return the configured value."""
+            return value
+
+        assert lookup.invoke({"key": "x"}) is value
+        (span,) = _find_tool_spans(span_exporter)
+        assert span.attributes[GEN_AI_TOOL_CALL_RESULT] == expected
+
     def test_no_content_when_disabled(
         self, instrument_no_content, span_exporter
     ):

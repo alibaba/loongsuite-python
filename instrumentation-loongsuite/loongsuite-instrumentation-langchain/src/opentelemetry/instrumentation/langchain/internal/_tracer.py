@@ -723,8 +723,10 @@ class LoongsuiteTracer(BaseTracer):
         try:
             inv: ExecuteToolInvocation = rd.invocation
             outputs = getattr(run, "outputs", None) or {}
-            output = outputs.get("output") or ""
-            if hasattr(output, "content"):
+            output = outputs.get("output")
+            if output is None:
+                output = ""
+            elif hasattr(output, "content"):
                 # Extract content from ToolMessage instance
                 output = output.content
             if not isinstance(output, str):
