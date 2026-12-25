@@ -138,6 +138,22 @@ def test_tool_result_limit(
             assert json.loads(attrs[GEN_AI_TOOL_CALL_RESULT]) == value
 
 
+def test_bracketed_tool_result(instrument, span_exporter, set_content_limit):
+    set_content_limit("16")
+    value = "[2026-12-25 12:34:56] completed [ok]"
+
+    @tool
+    def lookup(key: str):
+        """Return a log line."""
+        return value
+
+    assert lookup.invoke({"key": "x"}) == value
+    attrs = _find_tool_spans(span_exporter)[-1].attributes
+    assert attrs[GEN_AI_TOOL_CALL_RESULT] == value[:16]
+    assert attrs["loongsuite.tool.call.result.limit_action"] == "truncated"
+    assert attrs["loongsuite.tool.call.result.original_length"] == len(value)
+
+
 def test_json_result_compaction(instrument, span_exporter, set_content_limit):
     set_content_limit("7")
 

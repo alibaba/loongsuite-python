@@ -16,7 +16,6 @@
 
 from __future__ import annotations
 
-import json
 import logging
 import os
 import re
@@ -31,15 +30,24 @@ from opentelemetry.util.genai.extended_environment_variables import (
 )
 from opentelemetry.util.genai.types import ContentCapturingMode
 
-# Exclude ordinary text such as "[INFO] ..." before scanning a JSON prefix.
-_JSON_START = re.compile(
-    r'[ \t\r\n]*(?:"|\{[ \t\r\n]*["}]|'
-    r'\[[ \t\r\n]*(?:["{\[\]0-9-]|true|false|null))'
+_SPACE = re.compile(r"[ \t\r\n]*")
+# Match the same number syntax and constants as json.loads.
+_INTEGER = r"(?:0|[1-9][0-9]*)"
+_SCALAR = re.compile(
+    rf"-?{_INTEGER}(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?"
+    r"|true|false|null|NaN|-?Infinity"
 )
-_JSON_SCALAR = re.compile(
-    r"[ \t\r\n]*(true|false|null|-?(?:0|[1-9][0-9]*)"
-    r"(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)[ \t\r\n]*"
-)
+# Bounded repetitions keep regex storage independent of the input length.
+_CHARS = r'[^"\\\x00-\x1f]*'
+_ESCAPE = r'\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4})'
+_STRING_CHUNK = re.compile(rf"{_CHARS}(?:{_ESCAPE}{_CHARS}){{0,64}}")
+# Batch comma-terminated scalars, trying common integers first. Escaped
+# strings, nested containers and the final item use the regular scanner.
+_SIMPLE = rf'(?:{_INTEGER}|"{_CHARS}"|{_SCALAR.pattern})'
+_ITEM = rf"{_SIMPLE}{_SPACE.pattern},{_SPACE.pattern}"
+_KEY = rf'"{_CHARS}"{_SPACE.pattern}:{_SPACE.pattern}'
+_ARRAY_ITEMS = re.compile(rf"(?:{_ITEM}){{1,32}}")
+_OBJECT_ITEMS = re.compile(rf"(?:{_KEY}{_ITEM}){{1,32}}")
 
 _TOOL_KEYS = (
     "gen_ai.tool.call.arguments",
@@ -79,28 +87,71 @@ def captures_span_content() -> bool:
     )
 
 
+def _match_end(pattern: re.Pattern[str], text: str, pos: int) -> int:
+    match = pattern.match(text, pos)
+    if match is None:
+        raise ValueError
+    return match.end()
+
+
+def _string_end(text: str, pos: int) -> int:
+    if text[pos] != '"':
+        raise ValueError
+    pos += 1
+    while text[pos] != '"':
+        end = _match_end(_STRING_CHUNK, text, pos)
+        if end == pos:
+            raise ValueError
+        pos = end
+    return pos + 1
+
+
+def _value_end(text: str, pos: int) -> int:
+    """Validate one JSON value without building a tree or decoding tokens."""
+    char = text[pos]
+    if char == '"':
+        return _string_end(text, pos)
+    if char not in "[{":
+        return _match_end(_SCALAR, text, pos)
+
+    close = "]" if char == "[" else "}"
+    pos = _match_end(_SPACE, text, pos + 1)
+    if text[pos] == close:
+        return pos + 1
+    items = _OBJECT_ITEMS if char == "{" else _ARRAY_ITEMS
+    while True:
+        while match := items.match(text, pos):
+            pos = match.end()
+        if char == "{":
+            pos = _match_end(_SPACE, text, _string_end(text, pos))
+            if text[pos] != ":":
+                raise ValueError
+            pos = _match_end(_SPACE, text, pos + 1)
+        pos = _match_end(_SPACE, text, _value_end(text, pos))
+        if text[pos] == close:
+            return pos + 1
+        if text[pos] != ",":
+            raise ValueError
+        pos = _match_end(_SPACE, text, pos + 1)
+
+
 def _compact_json(value: str, limit: int) -> str | None:
     """Return compact JSON, None for overflow, or raise ValueError for text."""
-    if not _JSON_START.match(value):
-        scalar = _JSON_SCALAR.fullmatch(value)
-        if not scalar:
+    try:
+        start = _match_end(_SPACE, value, 0)
+        end = _value_end(value, start)
+        if _match_end(_SPACE, value, end) != len(value):
             raise ValueError
-        start, end = scalar.span(1)
-        return value[start:end] if end - start <= limit else None
+    except IndexError as exc:
+        raise ValueError from exc
 
-    # Stop at the first character over budget, even inside a quoted string.
+    # Keep number spellings, escapes and duplicate keys intact.
     parts: list[str] = []
     quoted = escaped = False
     for char in value:
         if not quoted and char in " \t\r\n":
             continue
         if len(parts) == limit:
-            # A JSON prefix followed by prose is still plain text.
-            end = len(value) - 1
-            while value[end] in " \t\r\n":
-                end -= 1
-            if value[end] != {"[": "]", "{": "}", '"': '"'}[parts[0]]:
-                raise ValueError
             return None
         parts.append(char)
         if escaped:
@@ -109,9 +160,6 @@ def _compact_json(value: str, limit: int) -> str | None:
             quoted = not quoted
         elif quoted and char == "\\":
             escaped = True
-
-    # Only materialize a parse tree for a value small enough to export.
-    json.loads(value, parse_int=str, parse_float=str)
     return "".join(parts)
 
 

@@ -12,7 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-from unittest.mock import patch
+import json
+import random
+import re
+import tracemalloc
 
 import pytest
 
@@ -189,12 +192,21 @@ def test_only_tool_fields_are_limited(monkeypatch):
     }
 
 
-def test_oversized_json_skips_decoding(monkeypatch):
-    monkeypatch.setenv(LENGTH, "8")
-    value = "[12345, 12345]"
-    with patch.object(content, "json") as decoder:
+@pytest.mark.skipif(
+    tracemalloc.is_tracing(), reason="Requires isolated tracing"
+)
+@pytest.mark.parametrize("kind", ["array", "string"])
+def test_oversized_json_bounds_allocations(monkeypatch, kind):
+    monkeypatch.setenv(LENGTH, "4096")
+    value = json.dumps([12345] * 100_000 if kind == "array" else "x" * 700_000)
+    tracemalloc.start()
+    try:
         attrs = content_attributes("gen_ai.tool.call.result", value)
-    decoder.loads.assert_not_called()
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    # Neither a decoded tree nor a full compact copy should be allocated.
+    assert peak < len(value) // 2
     assert attrs == {
         "loongsuite.tool.call.result.limit_action": "omitted",
         "loongsuite.tool.call.result.original_length": len(value),
@@ -208,6 +220,66 @@ def test_json_like_text_is_truncated(monkeypatch, value):
     monkeypatch.setenv(LENGTH, "4")
     key = "gen_ai.tool.call.result"
     assert content_attributes(key, value)[key] == value[:4]
+
+
+def _json_samples():
+    yield from (
+        r'{"a": "a  \" b", "a": 1.20e+30}',
+        "[123] completed [ok]",
+        '{"a": 1} {"b": 2}',
+        "[1 2]",
+        "[true,]",
+        '{"a":}',
+        r'["\u123x"]',
+        '"abc" and "def"',
+        "  -0.50e+2  ",
+        "true",
+        "null",
+        json.dumps(["\\\n" * 100, "😀"]),
+        "[" + "123, " * 100 + "oops]",
+        "{" + '"k": 1, ' * 80 + '"k": 2}',
+        "{" + '"k": 1, ' * 80 + '"k" 2}',
+        '["unterminated]',
+        '"unescaped\tcontrol"',
+        "[null, 01]",
+        "[1, 2, 3",
+        "NaN",
+        "  [ -Infinity, Infinity ]  ",
+    )
+    rng = random.Random(312)
+    for _ in range(40):
+        items = rng.choices([None, False, 1.5, '值 "\\', [1, {}]], k=8)
+        text = json.dumps(
+            {"items": items}, ensure_ascii=rng.choice([True, False])
+        )
+        yield text
+        cut = rng.randrange(len(text))
+        yield text[:cut] + text[cut + 1 :]
+
+
+@pytest.mark.parametrize("limit", [1, 16, 64])
+def test_limits_match_json_decoder(monkeypatch, limit):
+    """Compare against full decoding followed by token-preserving compaction."""
+    monkeypatch.setenv(LENGTH, str(limit))
+    tokens = re.compile(r'("(?:[^"\\]|\\.)*")|[ \t\r\n]+')
+    key = "gen_ai.tool.call.result"
+    action = "loongsuite.tool.call.result.limit_action"
+    for text in _json_samples():
+        attrs = content_attributes(key, text)
+        if len(text) <= limit:
+            assert attrs == {key: text}
+            continue
+        try:
+            json.loads(text)
+        except ValueError:
+            assert attrs.get(key) == text[:limit], text
+            assert attrs[action] == "truncated"
+        else:
+            compact = tokens.sub(r"\1", text)
+            if len(compact) <= limit:
+                assert attrs == {key: compact}
+            else:
+                assert key not in attrs and attrs[action] == "omitted", text
 
 
 def test_compaction_preserves_json_tokens(monkeypatch):
