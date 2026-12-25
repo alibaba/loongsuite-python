@@ -48,6 +48,13 @@ _ITEM = rf"{_SIMPLE}{_SPACE.pattern},{_SPACE.pattern}"
 _KEY = rf'"{_CHARS}"{_SPACE.pattern}:{_SPACE.pattern}'
 _ARRAY_ITEMS = re.compile(rf"(?:{_ITEM}){{1,32}}")
 _OBJECT_ITEMS = re.compile(rf"(?:{_KEY}{_ITEM}){{1,32}}")
+# Fast paths for the default and compact json.dumps separators. The last
+# alternative also accepts zero, negative numbers and mixed separators.
+_INTEGER_WINDOW = 1024
+_INTEGER_ITEMS = re.compile(
+    r"(?:[1-9][0-9]*, ){8,128}|(?:[1-9][0-9]*,){8,128}|"
+    rf"(?:-?{_INTEGER}, ?){{8,64}}"
+)
 
 _TOOL_KEYS = (
     "gen_ai.tool.call.arguments",
@@ -106,7 +113,20 @@ def _string_end(text: str, pos: int) -> int:
     return pos + 1
 
 
-def _value_end(text: str, pos: int) -> int:
+def _skip_integer_items(text: str, pos: int) -> int:
+    """Skip complete, comma-terminated runs, leaving the last item to parse."""
+    while match := _INTEGER_ITEMS.match(text, pos, pos + _INTEGER_WINDOW):
+        block = match[0]
+        pos = match.end()
+        # Compare exact repeats of a validated block, doubling only while small.
+        while str.startswith(text, block, pos):
+            pos += len(block)
+            if len(block) < _INTEGER_WINDOW:
+                block *= 2
+    return _match_end(_SPACE, text, pos)
+
+
+def _value_end(text: str, pos: int, top_level: bool = False) -> int:
     """Validate one JSON value without building a tree or decoding tokens."""
     char = text[pos]
     if char == '"':
@@ -118,6 +138,8 @@ def _value_end(text: str, pos: int) -> int:
     pos = _match_end(_SPACE, text, pos + 1)
     if text[pos] == close:
         return pos + 1
+    if top_level and char == "[":
+        pos = _skip_integer_items(text, pos)
     items = _OBJECT_ITEMS if char == "{" else _ARRAY_ITEMS
     while True:
         while match := items.match(text, pos):
@@ -139,7 +161,7 @@ def _compact_json(value: str, limit: int) -> str | None:
     """Return compact JSON, None for overflow, or raise ValueError for text."""
     try:
         start = _match_end(_SPACE, value, 0)
-        end = _value_end(value, start)
+        end = _value_end(value, start, top_level=True)
         if _match_end(_SPACE, value, end) != len(value):
             raise ValueError
     except IndexError as exc:

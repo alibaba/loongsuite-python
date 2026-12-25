@@ -230,7 +230,20 @@ def test_json_like_text_is_truncated(monkeypatch, value):
 
 
 def _json_samples():
+    # A matching run can end before extra whitespace or a malformed suffix.
+    for separator in (", ", ","):
+        block = ("12345" + separator) * 128
+        prefix = "[" + block * 4
+        yield prefix + '\n-1, 0, 1.5, ["x"]]'
+        yield prefix + "01]"
+        yield prefix + "]"
+        yield prefix + "12345] completed [ok]"
+        yield prefix + block + block.replace("12345", "1234x", 1) + "0]"
+        # A scan window can end in the middle of an integer.
+        yield "[" + ("1234567890" + separator) * 100 + "1]"
     yield from (
+        "[0, -2, 3, 4, 5, 6, 7, 8, 9]",
+        json.dumps(list(range(512))),
         r'{"a": "a  \" b", "a": 1.20e+30}',
         "[123] completed [ok]",
         '{"a": 1} {"b": 2}',
