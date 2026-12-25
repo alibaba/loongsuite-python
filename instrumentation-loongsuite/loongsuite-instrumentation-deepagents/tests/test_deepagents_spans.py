@@ -243,9 +243,20 @@ def test_deepagents_tool_call_creates_two_react_steps(
         _assert_kind_under_step(spans, step, "CHAIN", "chain model")
         _assert_kind_under_step(spans, step, "LLM")
 
-    _assert_kind_under_step(
+    (tool_span,) = _assert_kind_under_step(
         spans, step_spans[0], "TOOL", "execute_tool lookup_city"
     )
+    assert tool_span.attributes["gen_ai.tool.call.id"] == "call_1"
+    assert tool_span.attributes["gen_ai.tool.call.arguments"] == "city"
+    assert tool_span.attributes["gen_ai.tool.call.result"] == "Hangzhou"
+
+    (final_llm,) = _assert_kind_under_step(spans, step_spans[1], "LLM")
+    assert final_llm.attributes["gen_ai.response.model"] == "fake-deepagents"
+    inputs = json.loads(final_llm.attributes["gen_ai.input.messages"])
+    assert inputs[-1]["role"] == "tool"
+    assert inputs[-1]["parts"][0]["response"] == "Hangzhou"
+    outputs = json.loads(final_llm.attributes["gen_ai.output.messages"])
+    assert outputs[-1]["parts"][0]["content"] == "Final answer: Hangzhou."
 
 
 def test_deepagents_skill_load_tool_span_captures_skill_attributes(

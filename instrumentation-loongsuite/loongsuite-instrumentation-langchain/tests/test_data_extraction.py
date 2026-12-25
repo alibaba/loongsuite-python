@@ -89,8 +89,15 @@ class TestExtractToolCallArguments:
             "search text"
         )
 
-    def test_structured_inputs_are_preserved(self):
-        args = {"file_path": "/skills/probe/SKILL.md", "limit": 1000}
+    @pytest.mark.parametrize(
+        "args",
+        [
+            {"file_path": "/skills/probe/SKILL.md", "limit": 1000},
+            {"query": "CPU", "limit": 5},
+            {"input": "abc", "uppercase": True},
+        ],
+    )
+    def test_structured_inputs_are_preserved(self, args):
         assert _extract_tool_call_arguments(args) == args
 
     def test_none_becomes_empty_string(self):
