@@ -106,12 +106,21 @@ def _copy_config_and_metadata(
 
 def _inject_react_metadata(config: Any, graph: Any = None) -> Any:
     """Return a new config carrying the existing prebuilt ReAct marker."""
-    config, metadata = _copy_config_and_metadata(config)
-    # LangGraph 0.5 replaces bound metadata when call metadata is nonempty.
-    # Injecting just our flag must not hide metadata supplied by with_config().
-    if not metadata:
-        bound = getattr(graph, "config", None) or {}
-        metadata.update(bound.get("metadata") or {})
+    from langchain_core.runnables.config import (  # noqa: PLC0415
+        var_child_runnable_config,
+    )
+
+    # LangGraph selects the last nonempty metadata before promoting scalar
+    # configurable values. Leave that promotion to LangGraph so it cannot
+    # mask bound metadata or override an existing key.
+    config = dict(config or {})
+    bound = getattr(graph, "config", None) or {}
+    metadata = dict(
+        config.get("metadata")
+        or bound.get("metadata")
+        or (var_child_runnable_config.get() or {}).get("metadata")
+        or {}
+    )
     metadata.setdefault(REACT_AGENT_METADATA_KEY, True)
     config["metadata"] = metadata
     return config

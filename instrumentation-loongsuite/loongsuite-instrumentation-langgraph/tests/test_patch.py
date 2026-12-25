@@ -21,9 +21,11 @@ from __future__ import annotations
 import asyncio
 from typing import Any, Sequence
 
+import pytest
 from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.language_models import FakeListChatModel
 from langchain_core.messages import AIMessage
+from langchain_core.runnables.config import var_child_runnable_config
 from langchain_core.tools import tool
 
 from opentelemetry.instrumentation.langgraph import LangGraphInstrumentor
@@ -40,6 +42,22 @@ from opentelemetry.instrumentation.langgraph.internal.patch import (
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
+
+class _RootMetadataCapture(BaseCallbackHandler):
+    metadata = None
+
+    def on_chain_start(
+        self,
+        serialized,
+        inputs,
+        *,
+        parent_run_id=None,
+        metadata=None,
+        **kwargs,
+    ):
+        if parent_run_id is None:
+            self.metadata = dict(metadata or {})
 
 
 class _FakeChatModelWithTools(FakeListChatModel):
@@ -155,25 +173,10 @@ class TestPregelStreamPatch:
     def test_with_config_preserves_react_spans_and_metadata(
         self, instrument, span_exporter
     ):
-        class Capture(BaseCallbackHandler):
-            metadata = None
-
-            def on_chain_start(
-                self,
-                serialized,
-                inputs,
-                *,
-                parent_run_id=None,
-                metadata=None,
-                **kwargs,
-            ):
-                if parent_run_id is None:
-                    self.metadata = metadata
-
         graph = _build_react_agent()
         first = graph.with_config({"metadata": {"tenant": "demo"}})
         configured = first.with_config({"metadata": {"request": "example"}})
-        capture = Capture()
+        capture = _RootMetadataCapture()
         configured.invoke(
             {"messages": [("user", "hello")]}, {"callbacks": [capture]}
         )
@@ -188,6 +191,63 @@ class TestPregelStreamPatch:
             sum(s.attributes.get("gen_ai.span.kind") == "AGENT" for s in spans)
             == 1
         )
+
+    @pytest.mark.parametrize("method", ["invoke", "ainvoke"])
+    @pytest.mark.parametrize(
+        "call_config",
+        [
+            {"configurable": {"run_label": "example"}},
+            {"configurable": {"tenant": "shadow"}, "metadata": {}},
+            {
+                "configurable": {"run_label": "example", "scope": "shadow"},
+                "metadata": {"scope": "explicit"},
+            },
+        ],
+        ids=["scalar", "bound-collision", "explicit-metadata"],
+    )
+    def test_react_metadata_matches_uninstrumented_graph(
+        self, method, call_config
+    ):
+        def root_metadata():
+            # LangGraph can update metadata in place, so each run needs
+            # a fresh graph and fresh input dictionaries.
+            graph = _build_react_agent().with_config(
+                {"metadata": {"tenant": "demo"}}
+            )
+            capture = _RootMetadataCapture()
+            config = {key: dict(value) for key, value in call_config.items()}
+            config["callbacks"] = [capture]
+            inputs = {"messages": [("user", "hello")]}
+            if method == "invoke":
+                graph.invoke(inputs, config)
+            else:
+                asyncio.run(graph.ainvoke(inputs, config))
+            assert capture.metadata is not None
+            return capture.metadata
+
+        expected = root_metadata()
+        instrumentor = LangGraphInstrumentor()
+        instrumentor.instrument()
+        try:
+            actual = root_metadata()
+        finally:
+            instrumentor.uninstrument()
+
+        assert actual == {**expected, REACT_AGENT_METADATA_KEY: True}
+
+    def test_react_metadata_preserves_parent_context(self):
+        parent = {"metadata": {"parent": "example"}}
+        token = var_child_runnable_config.set(parent)
+        try:
+            rewritten = _inject_react_metadata(None)
+        finally:
+            var_child_runnable_config.reset(token)
+
+        assert rewritten["metadata"] == {
+            "parent": "example",
+            REACT_AGENT_METADATA_KEY: True,
+        }
+        assert parent == {"metadata": {"parent": "example"}}
 
     def test_ainvoke_on_configured_react_agent(
         self, instrument, span_exporter
