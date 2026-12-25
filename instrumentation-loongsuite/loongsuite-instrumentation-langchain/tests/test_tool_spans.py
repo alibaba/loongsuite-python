@@ -14,7 +14,9 @@
 
 """Tests for Tool span creation and attributes."""
 
+import asyncio
 import json
+from datetime import date
 
 import pytest
 from langchain_core.tools import tool
@@ -224,17 +226,57 @@ def test_oversized_json_scalar_is_omitted(
 class TestToolInputOutputContent:
     """Verify tool input arguments and output result in span attributes."""
 
-    def test_tool_call_arguments_captured(self, instrument, span_exporter):
-        echo_tool.invoke({"text": "hello_tool"})
+    @pytest.mark.parametrize(
+        "args",
+        [
+            {"query": "CPU", "limit": 5},
+            {"input": "abc", "uppercase": True},
+            {"limit": 5},
+            {"query": "CPU"},
+            {"input": "abc"},
+            {"query": "CPU", "input": "abc"},
+            {},
+            "abc",
+        ],
+    )
+    @pytest.mark.parametrize("use_async", [False, True])
+    def test_tool_call_arguments_captured(
+        self, instrument, span_exporter, args, use_async
+    ):
+        @tool
+        def lookup(
+            query: str = "",
+            input: str = "",  # noqa: A002
+            limit: int = 0,
+            uppercase: bool = False,
+        ) -> str:
+            """Look up a term."""
+            return query or input
 
-        tool_spans = _find_tool_spans(span_exporter)
-        assert len(tool_spans) >= 1
-        attrs = dict(tool_spans[0].attributes)
+        if use_async:
+            asyncio.run(lookup.ainvoke(args))
+        else:
+            lookup.invoke(args)
 
-        tool_args = attrs.get(GEN_AI_TOOL_CALL_ARGUMENTS, "")
-        assert "hello_tool" in tool_args, (
-            f"Expected 'hello_tool' in tool.call.arguments, got: {tool_args}"
-        )
+        (span,) = _find_tool_spans(span_exporter)
+        captured = span.attributes[GEN_AI_TOOL_CALL_ARGUMENTS]
+        if isinstance(args, dict):
+            assert json.loads(captured) == args
+        else:
+            assert captured == args
+
+    def test_non_json_argument_preserves_result(
+        self, instrument, span_exporter
+    ):
+        @tool
+        def year(query: date) -> int:
+            """Return the year."""
+            return query.year
+
+        assert year.invoke({"query": date(2025, 1, 1)}) == 2025
+        (span,) = _find_tool_spans(span_exporter)
+        assert GEN_AI_TOOL_CALL_ARGUMENTS not in span.attributes
+        assert span.attributes[GEN_AI_TOOL_CALL_RESULT] == "2025"
 
     def test_tool_call_result_captured(self, instrument, span_exporter):
         echo_tool.invoke({"text": "world"})
@@ -247,6 +289,29 @@ class TestToolInputOutputContent:
         assert "echo: world" in tool_result, (
             f"Expected 'echo: world' in tool.call.result, got: {tool_result}"
         )
+
+    @pytest.mark.parametrize(
+        "value, expected",
+        [
+            ([], "[]"),
+            ({}, "{}"),
+            (False, "false"),
+            (0, "0"),
+            ("", ""),
+            (None, ""),
+        ],
+    )
+    def test_falsy_tool_results(
+        self, instrument, span_exporter, value, expected
+    ):
+        @tool
+        def lookup(key: str):
+            """Return the configured value."""
+            return value
+
+        assert lookup.invoke({"key": "x"}) is value
+        (span,) = _find_tool_spans(span_exporter)
+        assert span.attributes[GEN_AI_TOOL_CALL_RESULT] == expected
 
     def test_no_content_when_disabled(
         self, instrument_no_content, span_exporter

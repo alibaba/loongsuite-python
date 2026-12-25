@@ -40,6 +40,7 @@ from __future__ import annotations
 
 import logging
 import timeit
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from threading import RLock
 from typing import Any, Literal, Optional
@@ -87,7 +88,7 @@ from opentelemetry.trace import (
     get_tracer,
     set_span_in_context,
 )
-from opentelemetry.util.genai import content
+from opentelemetry.util.genai import content, utils
 from opentelemetry.util.genai.extended_handler import ExtendedTelemetryHandler
 from opentelemetry.util.genai.extended_types import (
     ExecuteToolInvocation,
@@ -111,6 +112,14 @@ from opentelemetry.util.genai.utils import (
 )
 
 logger = logging.getLogger(__name__)
+
+_SPAN_CAPTURE_MODES = (
+    ContentCapturingMode.SPAN_ONLY,
+    ContentCapturingMode.SPAN_AND_EVENT,
+)
+_tool_inputs: ContextVar[dict[str, Any] | None] = ContextVar(
+    "langchain_tool_inputs", default=None
+)
 
 # ---------------------------------------------------------------------------
 # _RunData — per-run bookkeeping
@@ -147,10 +156,7 @@ def _should_capture_chain_content() -> bool:
     try:
         if not is_experimental_mode():
             return False
-        return get_content_capturing_mode() in (
-            ContentCapturingMode.SPAN_ONLY,
-            ContentCapturingMode.SPAN_AND_EVENT,
-        )
+        return get_content_capturing_mode() in _SPAN_CAPTURE_MODES
     except ValueError:
         logger.debug(
             "Content capturing mode check failed (experimental mode or mode value)",
@@ -159,14 +165,27 @@ def _should_capture_chain_content() -> bool:
         return False
 
 
-def _extract_tool_call_arguments(inputs: Any) -> Any:
-    """Extract tool call arguments without dropping structured tool inputs."""
+def _extract_tool_call_arguments(
+    inputs: Any, callback_inputs: dict[str, Any] | None = None
+) -> Any:
+    """Prefer structured callback arguments over a possibly wrapped run input."""
+    if isinstance(callback_inputs, dict):
+        if not utils.is_experimental_mode():
+            return None
+        try:
+            if utils.get_content_capturing_mode() not in _SPAN_CAPTURE_MODES:
+                return None
+            return utils.gen_ai_json_dumps(callback_inputs)
+        except (TypeError, ValueError, RecursionError):
+            # An unsupported argument must not prevent recording the result.
+            return None
+
     if not isinstance(inputs, dict):
         return inputs if inputs is not None else ""
-    if "input" in inputs:
-        return inputs.get("input")
-    if "query" in inputs:
-        return inputs.get("query")
+    if len(inputs) == 1 and "input" in inputs:
+        return inputs["input"]
+    if len(inputs) == 1 and "query" in inputs:
+        return inputs["query"]
     return dict(inputs) if inputs else ""
 
 
@@ -688,11 +707,21 @@ class LoongsuiteTracer(BaseTracer):
     # Tool hooks
     # ------------------------------------------------------------------
 
+    def on_tool_start(self, *args: Any, **kwargs: Any) -> Run:
+        # Older tracers stringify dicts in Run.inputs. Even newer tracers wrap
+        # text as {"input": text}, which can also be a real tool argument.
+        token = _tool_inputs.set(kwargs.get("inputs"))
+        try:
+            return super().on_tool_start(*args, **kwargs)
+        finally:
+            _tool_inputs.reset(token)
+
     def _on_tool_start(self, run: Run) -> None:
         try:
             parent_ctx = self._get_parent_context(run)
-            inputs = getattr(run, "inputs", None) or {}
-            tool_call_arguments = _extract_tool_call_arguments(inputs)
+            tool_call_arguments = _extract_tool_call_arguments(
+                getattr(run, "inputs", None), _tool_inputs.get()
+            )
             extra = getattr(run, "extra", None) or {}
             tool_call_id = extra.get("tool_call_id")
             invocation = ExecuteToolInvocation(
@@ -727,8 +756,8 @@ class LoongsuiteTracer(BaseTracer):
             legacy = content.get_content_length_limit() is None
             if legacy or content.captures_span_content():
                 output = outputs.get("output")
-                if legacy:
-                    output = output or ""
+                if legacy and output is None:
+                    output = ""
                 output = getattr(output, "content", output)
                 if legacy and not isinstance(output, str):
                     output = _safe_json(output)
