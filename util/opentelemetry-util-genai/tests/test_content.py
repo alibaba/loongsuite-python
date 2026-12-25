@@ -15,7 +15,6 @@
 import json
 import random
 import re
-import tracemalloc
 
 import pytest
 
@@ -192,25 +191,33 @@ def test_only_tool_fields_are_limited(monkeypatch):
     }
 
 
-@pytest.mark.skipif(
-    tracemalloc.is_tracing(), reason="Requires isolated tracing"
-)
-@pytest.mark.parametrize("kind", ["array", "string"])
-def test_oversized_json_bounds_allocations(monkeypatch, kind):
+@pytest.fixture(name="oversized_json", params=["array", "string"])
+def fixture_oversized_json(monkeypatch, request):
     monkeypatch.setenv(LENGTH, "4096")
-    value = json.dumps([12345] * 100_000 if kind == "array" else "x" * 700_000)
+    return json.dumps(
+        [12345] * 100_000 if request.param == "array" else "x" * 700_000
+    )
+
+
+def test_oversized_json_is_omitted(oversized_json):
+    assert content_attributes("gen_ai.tool.call.result", oversized_json) == {
+        "loongsuite.tool.call.result.limit_action": "omitted",
+        "loongsuite.tool.call.result.original_length": len(oversized_json),
+    }
+
+
+def test_oversized_json_bounds_allocations(oversized_json):
+    tracemalloc = pytest.importorskip("tracemalloc")
+    if tracemalloc.is_tracing():
+        pytest.skip("Requires isolated tracing")
     tracemalloc.start()
     try:
-        attrs = content_attributes("gen_ai.tool.call.result", value)
+        content_attributes("gen_ai.tool.call.result", oversized_json)
         _, peak = tracemalloc.get_traced_memory()
     finally:
         tracemalloc.stop()
     # Neither a decoded tree nor a full compact copy should be allocated.
-    assert peak < len(value) // 2
-    assert attrs == {
-        "loongsuite.tool.call.result.limit_action": "omitted",
-        "loongsuite.tool.call.result.original_length": len(value),
-    }
+    assert peak < len(oversized_json) // 2
 
 
 @pytest.mark.parametrize(
