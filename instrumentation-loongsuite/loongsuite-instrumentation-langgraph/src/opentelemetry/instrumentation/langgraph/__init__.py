@@ -43,6 +43,7 @@ from opentelemetry.instrumentation.instrumentor import BaseInstrumentor
 from opentelemetry.instrumentation.langgraph.internal.patch import (
     _astream_wrapper,
     _create_react_agent_wrapper,
+    _react_builders,
     _stream_wrapper,
 )
 from opentelemetry.instrumentation.langgraph.package import _instruments
@@ -163,6 +164,7 @@ class LangGraphInstrumentor(BaseInstrumentor):
     def _uninstrument(self, **kwargs: Any) -> None:
         self._uninstrument_create_react_agent()
         self._uninstrument_pregel()
+        _react_builders.clear()
 
     def _uninstrument_create_react_agent(self) -> None:
         for module_path, attr_name in self._patched_cra_locations:

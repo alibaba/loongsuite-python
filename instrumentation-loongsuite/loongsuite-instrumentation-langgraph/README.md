@@ -31,22 +31,21 @@ All patches use `wrapt.wrap_function_wrapper` (consistent with
 
 ### 1. `create_react_agent` patch
 
-Wraps `langgraph.prebuilt.create_react_agent` to set a boolean flag
-`_loongsuite_react_agent = True` on the compiled `CompiledStateGraph`.
-The flag itself is not accessible inside LangChain's callback system — it
-only serves as the trigger for the second patch below.
+Tracks the builder of each ReAct agent in a weak set. Copies created by
+`with_config()` share the builder, so the instrumentation can recognise
+them without adding attributes that `Pregel.copy()` would forward to the
+graph constructor. Uninstrumenting clears the set.
 
 ### 2. `Pregel.stream` / `Pregel.astream` patch
 
-Wraps the graph execution entry points so that when a graph carrying
-`_loongsuite_react_agent = True` is invoked, the metadata
-`{"_loongsuite_react_agent": True}` is injected into the `RunnableConfig`
-**before** execution begins.
+For ReAct graphs, both wrappers inject `{"_loongsuite_react_agent": True}`
+into a copy of the call metadata before execution. The marker stays out of
+the graph’s stored configuration.
 
 The data flow:
 
 ```
-graph._loongsuite_react_agent = True       # set by patch 1
+create_react_agent() registers graph.builder
             │
             ▼
 Pregel.stream() wrapper intercepts call    # patch 2
