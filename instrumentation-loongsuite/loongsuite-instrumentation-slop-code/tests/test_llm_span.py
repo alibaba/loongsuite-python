@@ -19,11 +19,34 @@ from unittest.mock import MagicMock
 import pytest
 
 from opentelemetry.trace import SpanKind, StatusCode
+from opentelemetry.util.genai import content
 
 
 @pytest.mark.asyncio
 class TestLLMSpan:
     """Verify that grade_file_async produces an LLM span."""
+
+    @pytest.mark.parametrize("limit", [0, 4096])
+    async def test_large_prompt_and_provider_choice(
+        self, tracer_provider, span_exporter, monkeypatch, limit
+    ):
+        from opentelemetry.instrumentation.slop_code.wrappers.llm import (
+            _RubricGradeWrapper,
+        )
+
+        monkeypatch.setattr(content, "get_content_length_limit", lambda: limit)
+        wrapper = _RubricGradeWrapper(tracer_provider.get_tracer("test"))
+        result = ([], {"choices": [object()]})
+
+        async def grade(*args):
+            return result
+
+        assert (
+            await wrapper(grade, None, ("x" * 2000, "criteria"), {}) is result
+        )
+        attrs = span_exporter.get_finished_spans()[0].attributes
+        assert "criteria" in attrs["gen_ai.input.messages"]
+        assert "gen_ai.output.messages" in attrs
 
     async def test_llm_span_created(self, span_exporter, instrument):
         """grade_file_async should create an LLM span."""

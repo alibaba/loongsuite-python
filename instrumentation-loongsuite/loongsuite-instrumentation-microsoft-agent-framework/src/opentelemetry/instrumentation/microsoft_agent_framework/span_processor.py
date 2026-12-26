@@ -420,8 +420,10 @@ def _normalize_finish_reasons(live_span: OtelSpan, readable: Any) -> None:
         )
 
 
-def _limit_span_content(live: OtelSpan, readable: Any) -> None:
-    for key, replacement in content_updates(_span_attrs(readable)):
+def _limit_span_content(live: OtelSpan, readable: Any, span_kind: str) -> None:
+    for key, replacement in content_updates(
+        _span_attrs(readable), is_llm=span_kind == GenAISpanKind.LLM
+    ):
         if key not in replacement:
             _delete_attr(live, key)
             _delete_attr(readable, key)
@@ -891,8 +893,8 @@ class MAFSemanticProcessor(SpanProcessor):
             )
             if classified is None:
                 return
-            _limit_span_content(live, span)
             span_kind, op_name = classified
+            _limit_span_content(live, span, span_kind)
 
             # TTFT backfill for LLM spans with streaming events
             if span_kind == GenAISpanKind.LLM:

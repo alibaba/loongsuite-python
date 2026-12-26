@@ -282,7 +282,9 @@ class AutoGenSemanticProcessor(SpanProcessor):
                     _delete_attr_on_both(live, span, attr_name)
                 return
 
-            for key, replacement in content_updates(_span_attrs(span)):
+            for key, replacement in content_updates(
+                _span_attrs(span), is_llm=span_kind == GenAISpanKind.LLM
+            ):
                 if key not in replacement:
                     _delete_attr_on_both(live, span, key)
                 for name, value in replacement.items():

@@ -30,6 +30,7 @@ from opentelemetry.instrumentation.dify.semconv import (
     SpanKindValues,
 )
 from opentelemetry.trace.status import Status, StatusCode
+from opentelemetry.util.genai.content import message_attributes
 
 logger = getLogger(__name__)
 
@@ -93,15 +94,19 @@ class PluginLLMHandler(LLMBaseWrapper):
                 )
 
             # 处理 prompt messages
-            attributes[GEN_AI_INPUT_MESSAGES] = self._get_input_messages(
-                kwargs
+            attributes.update(
+                message_attributes(
+                    GEN_AI_INPUT_MESSAGES,
+                    self._get_input_messages(kwargs),
+                    dumps=json.dumps,
+                )
             )
 
             return attributes, kwargs.get("model")
         except Exception:
             return {}, "Unknown"
 
-    def _get_input_messages(self, kwargs) -> str:
+    def _get_input_messages(self, kwargs) -> list:
         prompt_messages = kwargs.get("prompt_messages", [])
         input_messages = []
         for message in prompt_messages:
@@ -140,7 +145,7 @@ class PluginLLMHandler(LLMBaseWrapper):
                     ],
                 }
                 input_messages.append(input_message)
-        return json.dumps(input_messages)
+        return input_messages
 
     def append_chunk_content(
         self, chunk: Any, content: str, last_content_len: int
@@ -260,7 +265,11 @@ class PluginLLMHandler(LLMBaseWrapper):
                         )
                         attributes["gen_ai.usage.total_tokens"] = total_tokens
 
-            attributes[GEN_AI_OUTPUT_MESSAGES] = json.dumps([output_message])
+            attributes.update(
+                message_attributes(
+                    GEN_AI_OUTPUT_MESSAGES, [output_message], dumps=json.dumps
+                )
+            )
             return attributes, input_tokens, output_tokens
         except Exception:
             return {}, 0, 0

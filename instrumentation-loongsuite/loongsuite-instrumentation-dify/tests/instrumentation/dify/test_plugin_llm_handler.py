@@ -14,7 +14,7 @@
 
 import json
 import unittest
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 from opentelemetry.instrumentation.dify.handler._plugin_llm_handler import (
     PluginEmbeddingHandler,
@@ -22,6 +22,7 @@ from opentelemetry.instrumentation.dify.handler._plugin_llm_handler import (
     PluginRerankHandler,
 )
 from opentelemetry.instrumentation.dify.semconv import GEN_AI_OUTPUT_MESSAGES
+from opentelemetry.util.genai import content
 
 
 class TestPluginLLMHandler(unittest.TestCase):
@@ -95,6 +96,26 @@ class TestPluginLLMHandler(unittest.TestCase):
         self.assertIn("gen_ai.request.stop_sequences", attributes)
         self.assertIn("gen_ai.request.tool_calls", attributes)
 
+    @patch.object(content, "get_content_length_limit", return_value=8192)
+    def test_message_limit_preserves_capture_policy(self, _limit):
+        prompt = MagicMock(content="x" * 5000)
+        prompt.role.value = "user"
+        for enabled, expected in (
+            ("true", prompt.content),
+            ("false", "<5000size>"),
+        ):
+            with patch.dict(
+                "os.environ",
+                {
+                    "OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT": enabled
+                },
+            ):
+                attrs, _ = self.handler.extract_input_attributes(
+                    {"prompt_messages": [prompt]}
+                )
+                messages = json.loads(attrs["gen_ai.input.messages"])
+                self.assertEqual(messages[0]["parts"][0]["content"], expected)
+
     def test_get_input_messages_with_tool_messages(self):
         """测试 _get_input_messages 方法，包含工具消息"""
         # 准备测试数据
@@ -110,10 +131,10 @@ class TestPluginLLMHandler(unittest.TestCase):
         kwargs = {"prompt_messages": [mock_message1, mock_message2]}
 
         # 执行测试
-        result = self.handler._get_input_messages(kwargs)
+        attributes, _ = self.handler.extract_input_attributes(kwargs)
 
         # 验证结果
-        messages = json.loads(result)
+        messages = json.loads(attributes["gen_ai.input.messages"])
         self.assertEqual(len(messages), 2)
         self.assertEqual(messages[0]["role"], "user")
         self.assertEqual(messages[0]["parts"][0]["type"], "text")

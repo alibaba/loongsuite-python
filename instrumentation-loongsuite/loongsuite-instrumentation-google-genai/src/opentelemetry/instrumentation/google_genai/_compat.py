@@ -34,6 +34,7 @@ from opentelemetry import context as context_api
 from opentelemetry._logs import LogRecord, get_logger
 from opentelemetry.context import _SUPPRESS_INSTRUMENTATION_KEY
 from opentelemetry.trace import set_span_in_context
+from opentelemetry.util.genai import content
 from opentelemetry.util.genai.completion_hook import (
     CompletionHook,
     load_completion_hook,
@@ -216,9 +217,19 @@ class InferenceInvocation(LLMInvocation, _InvocationLifecycle):
                 (_SYSTEM_INSTRUCTIONS, self.system_instruction),
             )
             for key, messages in message_attributes:
-                if messages:
+                if not messages:
+                    continue
+                if content.get_content_length_limit() is None:
                     self.attributes[key] = gen_ai_json_dumps(
                         [asdict(message) for message in messages]
+                    )
+                elif not content.captures_span_content():
+                    # The compatibility API also supports capture without
+                    # opting into the experimental conventions in GenAI Util.
+                    self.span.set_attributes(
+                        content.message_attributes(
+                            key, messages, convert=asdict
+                        )
                     )
         log_record = self._owner._create_event(
             self,

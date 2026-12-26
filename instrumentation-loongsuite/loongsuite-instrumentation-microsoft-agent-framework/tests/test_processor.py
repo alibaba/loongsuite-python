@@ -54,6 +54,7 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
     InMemorySpanExporter,
 )
 from opentelemetry.trace import SpanKind, StatusCode
+from opentelemetry.util.genai import content
 
 
 def _setup():
@@ -98,6 +99,23 @@ def test_processor_does_not_register_cumulative_gauges():
 
 def _mark_maf_span(span):
     setattr(span, MAF_LIVE_SPAN_MARKER, MAF_PROVIDER_NAME)
+
+
+def test_limit_pre_serialized_model_messages(monkeypatch):
+    monkeypatch.setattr(content, "get_content_length_limit", lambda: 64)
+    _, tracer, exporter, _ = _setup()
+    key = "gen_ai.input.messages"
+    value = json.dumps(
+        [{"role": "user", "parts": [{"type": "text", "content": "x" * 200}]}]
+    )
+    with tracer.start_as_current_span("chat gpt-4o") as span:
+        _mark_maf_span(span)
+        span.set_attribute(GEN_AI_OPERATION_NAME, GenAIOperation.CHAT)
+        span.set_attribute(key, value)
+    attrs = _flush(exporter)[0].attributes
+    assert key not in attrs
+    assert attrs["loongsuite.input.messages.limit_action"] == "omitted"
+    assert attrs["loongsuite.input.messages.original_length"] == len(value)
 
 
 def test_llm_span_gets_llm_kind_and_chat_operation():

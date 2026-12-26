@@ -3,14 +3,13 @@
 
 """TOOL span wrapper for MiniSWEAgent.execute_action."""
 
-import json
 import logging
 from uuid import uuid4
 
 from opentelemetry import trace as trace_api
 from opentelemetry.instrumentation.slop_code.utils import (
     SYSTEM_NAME,
-    truncate_text,
+    json_content,
 )
 from opentelemetry.semconv._incubating.attributes import gen_ai_attributes
 from opentelemetry.trace import SpanKind, Status, StatusCode
@@ -20,15 +19,6 @@ from opentelemetry.util.genai.extended_semconv import (
 )
 
 logger = logging.getLogger(__name__)
-
-
-def _json_attr(value) -> str:
-    text = json.dumps(value, ensure_ascii=False, default=str)
-    return (
-        truncate_text(text)
-        if content.get_content_length_limit() is None
-        else text
-    )
 
 
 class _ToolExecuteActionWrapper:
@@ -52,7 +42,8 @@ class _ToolExecuteActionWrapper:
             "gen_ai.tool.type": "function",
             "gen_ai.tool.description": "Execute a shell command in the benchmark environment",
             **content.content_attributes(
-                "gen_ai.tool.call.arguments", _json_attr({"command": command})
+                "gen_ai.tool.call.arguments",
+                json_content({"command": command}),
             ),
         }
         with self._tracer.start_as_current_span(
@@ -63,7 +54,7 @@ class _ToolExecuteActionWrapper:
             try:
                 result = wrapped(*args, **kwargs)
                 content.set_content_attribute(
-                    span, "gen_ai.tool.call.result", _json_attr(result)
+                    span, "gen_ai.tool.call.result", json_content(result)
                 )
                 span.set_status(Status(StatusCode.OK))
                 return result
@@ -72,7 +63,7 @@ class _ToolExecuteActionWrapper:
                 content.set_content_attribute(
                     span,
                     "gen_ai.tool.call.result",
-                    _json_attr(
+                    json_content(
                         {"error": str(exc), "error.type": type(exc).__name__}
                     ),
                 )

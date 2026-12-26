@@ -239,15 +239,22 @@ Console 导出用于本地检查；生产环境按所需信号配置 OTLP 等导
      - 有
      - ``true``
 
-``OTEL_INSTRUMENTATION_GENAI_MESSAGE_CONTENT_MAX_LENGTH``\ （工具参数和结果长度）
+``OTEL_INSTRUMENTATION_GENAI_MESSAGE_CONTENT_MAX_LENGTH``\ （Span 正文长度）
 
-按字符分别限制 Span 上的 ``gen_ai.tool.call.arguments`` 和 ``gen_ai.tool.call.result``。
-此项不会开启正文采集，也不影响模型消息和 Event。
+设为正整数时，按字符分别限制工具参数、工具结果、模型输入、模型输出和系统指令。
+例如设为 ``4096`` 时，``gen_ai.input.messages`` 和 ``gen_ai.output.messages``
+各可记录 4096 个字符，含 JSON 结构和转义字符。此项不会开启正文采集，也不影响 Event。
 
-- 未设置或留空时，沿用各插桩的原有行为。
-- 设为正整数时，超长文本会被截断，JSON 去除多余空白后仍超限则省略整个字段。
-- ``unlimited`` 取消默认长度限制，显式设置的 ``ALGOTUNE_OTEL_MAX_CONTENT_LENGTH`` 仍然生效。
-- 其他取值会触发一次警告，随后沿用原有行为。
+- 模型输入优先保留最近的完整消息，输出和系统指令（``gen_ai.system_instructions``）
+  按原顺序保留。单条消息超限时优先保留正文，必要时截短文本。无法保留有效结构时省略该字段。
+- 工具参数（``gen_ai.tool.call.arguments``）、工具结果（``gen_ai.tool.call.result``）
+  和框架已序列化的属性沿用相同规则。超长文本截短，JSON 去除多余空白后仍超限则省略。
+
+例如模型输入超限时，``loongsuite.input.messages.limit_action`` 为 ``truncated``（截断）
+或 ``omitted``（省略），``loongsuite.input.messages.original_length`` 记录原始字符数。
+
+未设置或留空时沿用各插桩的原有行为。其他无效值会触发一次警告。
+``unlimited`` 取消统一限制，显式设置的 ``ALGOTUNE_OTEL_MAX_CONTENT_LENGTH`` 仍然生效。
 
 ``OTEL_INSTRUMENTATION_GENAI_EMIT_EVENT``\ （GenAI Event）
 
@@ -320,8 +327,8 @@ Console 导出用于本地检查；生产环境按所需信号配置 OTLP 等导
 也不会自动脱敏。正文使用下列内置字段，自定义属性只放经过筛选、有界的业务元数据。
 
 仅当 ``OTEL_INSTRUMENTATION_GENAI_MESSAGE_CONTENT_MAX_LENGTH`` 设为正整数或 ``unlimited`` 时，
-``execute_tool`` 才会对 ``attributes`` 中的 ``gen_ai.tool.call.arguments`` 和
-``gen_ai.tool.call.result`` 执行与内置字段相同的采集和长度检查。
+``execute_tool`` 和 ``llm`` 才会对 ``attributes`` 中覆盖的工具参数、工具结果、
+模型消息和系统指令执行采集和长度检查。
 
 LLM 的额外指标维度有单独的 ``metric_attributes``，只能使用低基数值。
 

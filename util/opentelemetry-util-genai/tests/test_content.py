@@ -15,6 +15,8 @@
 import json
 import random
 import re
+from dataclasses import asdict
+from unittest.mock import Mock
 
 import pytest
 
@@ -39,7 +41,15 @@ from opentelemetry.util.genai.extended_handler import ExtendedTelemetryHandler
 from opentelemetry.util.genai.extended_span_utils import (
     _get_tool_call_data_attributes,
 )
-from opentelemetry.util.genai.types import ContentCapturingMode
+from opentelemetry.util.genai.types import (
+    Base64Blob,
+    ContentCapturingMode,
+    InputMessage,
+    OutputMessage,
+    Reasoning,
+    Text,
+    ToolCallResponse,
+)
 from opentelemetry.util.genai.utils import is_experimental_mode
 
 
@@ -206,13 +216,20 @@ def test_oversized_json_is_omitted(oversized_json):
     }
 
 
-def test_oversized_json_bounds_allocations(oversized_json):
+@pytest.mark.parametrize("model_input", [False, True])
+def test_oversized_json_bounds_allocations(oversized_json, model_input):
     tracemalloc = pytest.importorskip("tracemalloc")
     if tracemalloc.is_tracing():
         pytest.skip("Requires isolated tracing")
+    message = InputMessage("tool", [ToolCallResponse(oversized_json, "call")])
     tracemalloc.start()
     try:
-        content_attributes("gen_ai.tool.call.result", oversized_json)
+        if model_input:
+            content.message_attributes(
+                "gen_ai.input.messages", [message], convert=asdict
+            )
+        else:
+            content_attributes("gen_ai.tool.call.result", oversized_json)
         _, peak = tracemalloc.get_traced_memory()
     finally:
         tracemalloc.stop()
@@ -313,3 +330,164 @@ def test_compaction_preserves_json_tokens(monkeypatch):
     assert content_attributes(
         "gen_ai.tool.call.result", "   " + compact + "   "
     ) == {"gen_ai.tool.call.result": compact}
+
+
+@pytest.fixture(name="model_spans")
+def fixture_model_spans():
+    exporter = InMemorySpanExporter()
+    provider = TracerProvider(shutdown_on_exit=False)
+    provider.add_span_processor(SimpleSpanProcessor(exporter))
+    handler = ExtendedTelemetryHandler(tracer_provider=provider)
+    logger = Mock()
+    handler._logger = logger
+    yield handler, exporter, logger
+    provider.shutdown()
+
+
+def _check_lengths(attrs, fields):
+    for key, messages in zip(content.MESSAGE_KEYS, fields):
+        prefix = key.replace("gen_ai.", "loongsuite.")
+        assert attrs[prefix + ".limit_action"] == "truncated"
+        assert attrs[prefix + ".original_length"] == len(
+            utils.gen_ai_json_dumps([asdict(m) for m in messages])
+        )
+
+
+@pytest.mark.parametrize("mode", list(ContentCapturingMode))
+def test_model_capture_and_limits(monkeypatch, model_spans, mode):
+    monkeypatch.setenv(CAPTURE, mode.name)
+    monkeypatch.setenv(LENGTH, "128")
+    handler, exporter, logger = model_spans
+    history = [
+        InputMessage("user", [Text(s)])
+        for s in ('问"\n\\\x00😀' * 2000, "old" * 100, "a", "b")
+    ]
+    reply = OutputMessage(
+        "assistant", [Reasoning("r" * 500), Text("one"), Text("two")], "stop"
+    )
+    system = Text("问" * 300)
+    with handler.llm() as llm:
+        llm.input_messages = history
+        llm.output_messages = [reply]
+        llm.system_instruction = [system]
+    attrs = exporter.get_finished_spans()[0].attributes
+    inputs, outputs, instructions = content.MESSAGE_KEYS
+    if mode in (
+        ContentCapturingMode.SPAN_ONLY,
+        ContentCapturingMode.SPAN_AND_EVENT,
+    ):
+        assert json.loads(attrs[inputs]) == [asdict(m) for m in history[-2:]]
+        assert json.loads(attrs[outputs]) == [
+            {**asdict(reply), "parts": [asdict(p) for p in reply.parts[1:]]}
+        ]
+        assert len(attrs[instructions]) == 128
+        assert system.content.startswith(
+            json.loads(attrs[instructions])[0]["content"]
+        )
+        _check_lengths(attrs, (history, [reply], [system]))
+    else:
+        assert not set(content.MESSAGE_KEYS).intersection(attrs)
+        assert not any(k.endswith(".limit_action") for k in attrs)
+    assert len(reply.parts) == 3 and len(system.content) == 300
+    if mode in (
+        ContentCapturingMode.EVENT_ONLY,
+        ContentCapturingMode.SPAN_AND_EVENT,
+    ):
+        event = logger.emit.call_args.args[0].attributes
+        assert event[inputs] == [asdict(m) for m in history]
+        assert event[outputs] == [asdict(reply)]
+        assert event[instructions] == [asdict(system)]
+
+
+@pytest.mark.parametrize("limit", [None, "", "invalid", "unlimited", "1"])
+def test_model_default_and_error_path(monkeypatch, model_spans, limit):
+    if limit is None:
+        monkeypatch.delenv(LENGTH, raising=False)
+    else:
+        monkeypatch.setenv(LENGTH, limit)
+    handler, exporter, _ = model_spans
+    text = "x" * 5000
+    with pytest.raises(ValueError, match="provider"):
+        with handler.llm() as llm:
+            llm.output_messages = [
+                OutputMessage("assistant", [Text(text)], None)
+            ]
+            raise ValueError("provider")
+    attrs = exporter.get_finished_spans()[0].attributes
+    key = "gen_ai.output.messages"
+    if limit == "1":
+        assert key not in attrs
+        assert attrs["loongsuite.output.messages.limit_action"] == "omitted"
+    else:
+        assert attrs[key] == utils.gen_ai_json_dumps(
+            [{"role": "assistant", "parts": [asdict(Text(text))]}]
+        )
+        assert "loongsuite.output.messages.limit_action" not in attrs
+
+
+def test_model_text_budget_includes_escapes(monkeypatch):
+    key = "gen_ai.input.messages"
+    text = '问"\n\\\x00😀'
+    message = asdict(InputMessage("user", [Text(text * 2000)]))
+    for end in range(len(text) + 1):
+        expected = utils.gen_ai_json_dumps(
+            [asdict(InputMessage("user", [Text(text[:end])]))]
+        )
+        monkeypatch.setattr(
+            content, "get_content_length_limit", lambda n=len(expected): n
+        )
+        attrs = content.message_attributes(key, [message])
+        assert attrs.get(key) == (expected if end else None)
+        assert attrs["loongsuite.input.messages.original_length"] == len(
+            utils.gen_ai_json_dumps([message])
+        )
+
+
+def test_structured_messages_and_overrides(monkeypatch, model_spans):
+    monkeypatch.setattr(content, "get_content_length_limit", lambda: 100)
+    handler, exporter, _ = model_spans
+    inputs, outputs, instructions = content.MESSAGE_KEYS
+    override = utils.gen_ai_json_dumps([asdict(Text("x" * 500))])
+    with handler.llm() as llm:
+        llm.input_messages = [
+            InputMessage("user", [Base64Blob("image/png", "image", "a" * 500)])
+        ]
+        llm.output_messages = [
+            OutputMessage("assistant", [Text("first")], "stop"),
+            OutputMessage("assistant", [Text("second")], "stop"),
+        ]
+        llm.system_instruction = [Text("short")]
+        llm.attributes = {instructions: override, "custom": "ok"}
+    attrs = exporter.get_finished_spans()[0].attributes
+    assert inputs not in attrs and instructions not in attrs
+    assert attrs["loongsuite.input.messages.limit_action"] == "omitted"
+    assert attrs["loongsuite.system_instructions.original_length"] == len(
+        override
+    )
+    assert llm.attributes[instructions] == override and attrs["custom"] == "ok"
+    assert json.loads(attrs[outputs]) == [asdict(llm.output_messages[0])]
+
+
+def test_large_tool_response_in_model_input(monkeypatch):
+    monkeypatch.setenv(LENGTH, "4096")
+    key = "gen_ai.input.messages"
+    response = ToolCallResponse("x" * 1_000_000, "call")
+    message = asdict(InputMessage("tool", [response]))
+    size = len(utils.gen_ai_json_dumps([message]))
+    attrs = content.message_attributes(key, [message])
+    assert attrs == {
+        "loongsuite.input.messages.limit_action": "omitted",
+        "loongsuite.input.messages.original_length": size,
+    }
+
+
+@pytest.mark.parametrize("kind", ["invoke_agent", "entry"])
+def test_model_limit_excludes_non_model_spans(monkeypatch, model_spans, kind):
+    monkeypatch.setenv(LENGTH, "1")
+    handler, exporter, _ = model_spans
+    with getattr(handler, kind)() as invocation:
+        invocation.input_messages = [InputMessage("user", [Text("ok")])]
+    attrs = exporter.get_finished_spans()[0].attributes
+    assert json.loads(attrs["gen_ai.input.messages"]) == [
+        asdict(invocation.input_messages[0])
+    ]

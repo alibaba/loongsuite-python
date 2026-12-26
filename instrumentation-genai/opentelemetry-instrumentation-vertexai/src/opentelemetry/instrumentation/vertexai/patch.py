@@ -55,6 +55,14 @@ from opentelemetry.util.genai.types import (
 )
 from opentelemetry.util.genai.utils import gen_ai_json_dumps
 
+try:
+    from opentelemetry.util.genai.content import message_attributes
+except ImportError:  # Upstream GenAI Util
+
+    def message_attributes(key, messages):
+        return {key: gen_ai_json_dumps(messages)}
+
+
 if TYPE_CHECKING:
     from google.cloud.aiplatform_v1.services.prediction_service import client
     from google.cloud.aiplatform_v1.types import (
@@ -234,8 +242,11 @@ class MethodWrappers:
                     ):
                         span.set_attributes(
                             {
-                                k: gen_ai_json_dumps(v)
+                                name: value
                                 for k, v in content_attributes.items()
+                                for name, value in message_attributes(
+                                    k, v
+                                ).items()
                             }
                         )
                 if capture_content in (

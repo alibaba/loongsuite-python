@@ -12,7 +12,6 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-import json
 import unittest
 from unittest.mock import MagicMock, patch
 
@@ -311,7 +310,7 @@ class TestWorkflowNodeFinishStrategy(unittest.TestCase):
                 "finish_reason": "stop",
             }
         ]
-        self.assertEqual(json.loads(output_messages), expected_output_messages)
+        self.assertEqual(output_messages, expected_output_messages)
 
     def test_get_input_messages_with_valid_prompts(self):
         process_data = {
@@ -329,13 +328,13 @@ class TestWorkflowNodeFinishStrategy(unittest.TestCase):
                 "parts": [{"type": "text", "content": "Hi there!"}],
             },
         ]
-        self.assertEqual(json.loads(input_messages), expected_input_messages)
+        self.assertEqual(input_messages, expected_input_messages)
 
     def test_get_input_messages_with_empty_prompts(self):
         process_data = {"prompts": []}
         input_messages = self.strategy._get_input_messages(process_data)
 
-        self.assertEqual(json.loads(input_messages), [])
+        self.assertEqual(input_messages, [])
 
     def test_extract_llm_attributes_with_model_and_usage(self):
         event = MagicMock()

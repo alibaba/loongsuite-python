@@ -106,6 +106,38 @@ def _find_chat_spans(span_exporter):
 
 
 class TestLLMSpanCreation:
+    @pytest.mark.parametrize("stream", [False, True])
+    def test_model_content_limit(
+        self, instrument, span_exporter, set_content_limit, stream
+    ):
+        set_content_limit("128")
+        text = "响应" * 5000
+
+        class StreamingModel(FakeChatModel):
+            def _stream(self, messages, **kwargs):
+                for part in (text[:5], text[5:]):
+                    yield ChatGenerationChunk(
+                        message=AIMessageChunk(content=part)
+                    )
+
+        model = StreamingModel(responses=[text])
+        messages = [
+            HumanMessage(content="old" * 500),
+            HumanMessage(content="new"),
+        ]
+        if stream:
+            reply = "".join(chunk.content for chunk in model.stream(messages))
+        else:
+            reply = model.invoke(messages).content
+        assert reply == text
+        attrs = _find_chat_spans(span_exporter)[0].attributes
+        inputs = json.loads(attrs[GenAIAttributes.GEN_AI_INPUT_MESSAGES])
+        assert [m["parts"][0]["content"] for m in inputs] == ["new"]
+        output = attrs[GenAIAttributes.GEN_AI_OUTPUT_MESSAGES]
+        assert len(output) == 128
+        assert text.startswith(json.loads(output)[0]["parts"][0]["content"])
+        assert attrs["loongsuite.output.messages.limit_action"] == "truncated"
+
     @pytest.mark.parametrize("served", ["served-model", None])
     def test_streamed_response_model(self, instrument, span_exporter, served):
         class StreamingModel(FakeChatModel):

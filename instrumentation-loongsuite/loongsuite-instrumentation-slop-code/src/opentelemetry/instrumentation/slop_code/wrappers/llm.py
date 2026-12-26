@@ -19,17 +19,22 @@ import logging
 from opentelemetry import trace as trace_api
 from opentelemetry.instrumentation.slop_code.utils import (
     SYSTEM_NAME,
-    genai_messages,
-    json_dumps_attr,
+    json_content,
+    normalize_messages,
     set_optional_attr,
 )
 from opentelemetry.semconv._incubating.attributes import gen_ai_attributes
 from opentelemetry.trace import SpanKind, Status, StatusCode
+from opentelemetry.util.genai import content
 from opentelemetry.util.genai.extended_semconv import (
     gen_ai_extended_attributes,
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _messages(key, messages):
+    return content.message_attributes(key, messages, dumps=json_content)
 
 
 class _RubricGradeWrapper:
@@ -76,7 +81,7 @@ class _RubricGradeWrapper:
             args[1] if len(args) > 1 else kwargs.get("criteria_text")
         )
         if prompt_prefix is not None or criteria_text is not None:
-            attrs["gen_ai.input.messages"] = genai_messages(
+            messages = normalize_messages(
                 [
                     {
                         "role": "user",
@@ -86,6 +91,7 @@ class _RubricGradeWrapper:
                     }
                 ]
             )
+            attrs.update(_messages("gen_ai.input.messages", messages))
 
         if temperature is not None:
             attrs[gen_ai_attributes.GEN_AI_REQUEST_TEMPERATURE] = float(
@@ -110,9 +116,11 @@ class _RubricGradeWrapper:
                             span, "gen_ai.response.id", response_id
                         )
                         if response_data.get("choices") is not None:
-                            span.set_attribute(
-                                "gen_ai.output.messages",
-                                json_dumps_attr(response_data.get("choices")),
+                            span.set_attributes(
+                                _messages(
+                                    "gen_ai.output.messages",
+                                    response_data["choices"],
+                                )
                             )
 
                 span.set_status(Status(StatusCode.OK))
