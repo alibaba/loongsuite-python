@@ -311,6 +311,8 @@ class LLMInvocation(GenAIInvocation):
     populated by the ExtendedTelemetryHandler when stopping an invocation
     with multimodal data.
     """
+    end_time_unix_nano: int | None = None  # LoongSuite Extension
+    """Optional observed completion time when finalization is deferred."""
     monotonic_first_token_s: float | None = None  # LoongSuite Extension
     """
     Monotonic time in seconds (from timeit.default_timer) when the first token
