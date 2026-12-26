@@ -59,7 +59,7 @@ try:
     from opentelemetry.util.genai.content import message_attributes
 except ImportError:  # Upstream GenAI Util
 
-    def message_attributes(key, messages):
+    def message_attributes(key: str, messages: Any) -> dict[str, Any]:
         return {key: gen_ai_json_dumps(messages)}
 
 

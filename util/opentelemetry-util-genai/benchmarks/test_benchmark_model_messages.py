@@ -14,9 +14,11 @@
 
 """Measure model span capture with prebuilt inputs."""
 
+from typing import Any
+
 import pytest
 
-from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace import ReadableSpan, TracerProvider
 from opentelemetry.util.genai import content, utils
 from opentelemetry.util.genai.handler import TelemetryHandler
 from opentelemetry.util.genai.types import InputMessage, LLMInvocation, Text
@@ -28,7 +30,14 @@ pytest.importorskip("pytest_benchmark")
 @pytest.mark.parametrize(
     "turns,chars", [(1, 4096), (1, 131072), (1, 1048576), (5000, 16)]
 )
-def test_model_messages(benchmark, monkeypatch, request, turns, chars, limit):
+def test_model_messages(
+    benchmark: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    request: pytest.FixtureRequest,
+    turns: int,
+    chars: int,
+    limit: str,
+) -> None:
     monkeypatch.setenv(
         "OTEL_SEMCONV_STABILITY_OPT_IN", "gen_ai_latest_experimental"
     )
@@ -54,12 +63,16 @@ def test_model_messages(benchmark, monkeypatch, request, turns, chars, limit):
         ]
     )
 
-    def record():
+    def record() -> None:
         handler.start_llm(invocation)
         handler.stop_llm(invocation)
 
     benchmark.pedantic(record, rounds=11, warmup_rounds=1)
-    value = invocation.span.attributes["gen_ai.input.messages"]
+    assert isinstance(invocation.span, ReadableSpan)
+    attrs = invocation.span.attributes
+    assert attrs is not None
+    value = attrs["gen_ai.input.messages"]
+    assert isinstance(value, str)
     if limit:
         assert len(value) <= int(limit)
     else:

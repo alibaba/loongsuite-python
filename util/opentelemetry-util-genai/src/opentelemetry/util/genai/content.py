@@ -19,11 +19,13 @@ from __future__ import annotations
 import logging
 import os
 import re
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import asdict
 from functools import lru_cache
 from json.encoder import encode_basestring
 from typing import Any
+
+from typing_extensions import TypeGuard
 
 from opentelemetry.trace import Span
 from opentelemetry.util.genai import utils
@@ -204,8 +206,7 @@ def content_attributes(
     if limit is not None and local_limit > 0:
         limit = min(limit or local_limit, local_limit)
     if (
-        key not in _TOOL_KEYS
-        and key not in MESSAGE_KEYS
+        (key not in _TOOL_KEYS and key not in MESSAGE_KEYS)
         or not limit
         or not isinstance(value, str)
         or len(value) <= limit
@@ -267,13 +268,17 @@ def _plain_input(message: Any) -> bool:
     )
 
 
+def _is_dict(value: object) -> TypeGuard[dict[str, Any]]:
+    return isinstance(value, dict)
+
+
 def _encode_message(message: Any, limit: int) -> tuple[str, int]:
     """Count oversized strings in chunks, including JSON escapes."""
     extra = 0
 
-    def part_value(part):
+    def part_value(part: Any) -> Any:
         nonlocal extra
-        if not isinstance(part, dict):
+        if not _is_dict(part):
             return part
         for key, value in part.items():
             if not isinstance(value, (str, bytes)) or len(value) <= limit:
@@ -286,7 +291,7 @@ def _encode_message(message: Any, limit: int) -> tuple[str, int]:
             part = {**part, key: ""}
         return part
 
-    if isinstance(message, dict) and message.get("parts"):
+    if _is_dict(message) and message.get("parts"):
         parts = [part_value(p) for p in message["parts"]]
         message = {**message, "parts": parts}
     else:
@@ -314,14 +319,14 @@ def _text_prefix(text: str, room: int) -> str:
 
 def _fit_text(message: Any, budget: int) -> str | None:
     """Prefer visible text over reasoning without splitting structured parts."""
-    if not isinstance(message, dict):
+    if not _is_dict(message):
         return None
     parts = message.get("parts")
-    kept: list[dict] = []
+    kept: list[dict[str, Any]] = []
     if parts is not None:
         budget -= len(utils.gen_ai_json_dumps({**message, "parts": kept}))
     for part in parts if parts is not None else [message]:
-        if not isinstance(part, dict):
+        if not _is_dict(part):
             continue
         if part.get("type") != "text" and not (
             parts is None
@@ -349,10 +354,10 @@ def _fit_text(message: Any, budget: int) -> str | None:
 
 def message_attributes(
     key: str,
-    messages: Any,
+    messages: Sequence[Any],
     *,
-    dumps: Callable = utils.gen_ai_json_dumps,
-    convert: Callable | None = None,
+    dumps: Callable[[Any], str] = utils.gen_ai_json_dumps,
+    convert: Callable[[Any], dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Keep recent inputs and leading output choices in their original order."""
     limit = get_content_length_limit()
@@ -365,7 +370,7 @@ def message_attributes(
     if (
         not isinstance(messages, list)
         or not messages
-        or (convert is None and not isinstance(messages[0], dict))
+        or (convert is None and not _is_dict(messages[0]))
     ):
         return content_attributes(key, dumps(messages))
 

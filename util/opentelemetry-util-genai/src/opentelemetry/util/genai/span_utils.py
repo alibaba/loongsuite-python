@@ -15,7 +15,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict
-from typing import Any
+from typing import Any, Callable, Sequence
 
 from opentelemetry._logs import Logger, LogRecord
 from opentelemetry.context import get_current
@@ -118,11 +118,14 @@ def _get_llm_messages_attributes_for_span(
         return {}
 
     attributes: dict[str, Any] = {}
-    for key, messages, convert in (
+    fields: list[
+        tuple[str, Sequence[Any] | None, Callable[[Any], dict[str, Any]]]
+    ] = [
         (GenAI.GEN_AI_INPUT_MESSAGES, input_messages, asdict),
         (GenAI.GEN_AI_OUTPUT_MESSAGES, output_messages, _output_message_dict),
         (GenAI.GEN_AI_SYSTEM_INSTRUCTIONS, system_instruction, asdict),
-    ):
+    ]
+    for key, messages, convert in fields:
         if overrides is not None and key in overrides:
             attributes.update(content.content_attributes(key, overrides[key]))
         elif messages:
