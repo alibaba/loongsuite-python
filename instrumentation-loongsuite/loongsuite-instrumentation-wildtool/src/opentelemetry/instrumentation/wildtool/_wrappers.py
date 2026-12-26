@@ -71,6 +71,7 @@ from dataclasses import asdict
 from typing import List, Optional
 
 from opentelemetry.trace import StatusCode, set_span_in_context
+from opentelemetry.util.genai.content import set_content_attribute
 from opentelemetry.util.genai.extended_handler import ExtendedTelemetryHandler
 from opentelemetry.util.genai.extended_types import (
     EntryInvocation,
@@ -772,12 +773,16 @@ class WildToolChainWrapper:
                 tool_span = invocation.span
                 if tool_span is not None and tool_span.is_recording():
                     try:
-                        tool_span.set_attribute(
-                            "gen_ai.tool.call.arguments", tool_args_str
+                        set_content_attribute(
+                            tool_span,
+                            "gen_ai.tool.call.arguments",
+                            tool_args_str,
                         )
                         if observation_str is not None:
-                            tool_span.set_attribute(
-                                "gen_ai.tool.call.result", observation_str
+                            set_content_attribute(
+                                tool_span,
+                                "gen_ai.tool.call.result",
+                                observation_str,
                             )
                         if description:
                             tool_span.set_attribute(

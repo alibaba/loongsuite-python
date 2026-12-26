@@ -29,6 +29,7 @@ Uses two complementary strategies:
 
 from __future__ import annotations
 
+import json
 import sys
 import types
 from typing import Any
@@ -94,6 +95,7 @@ from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
     InMemorySpanExporter,
 )
+from opentelemetry.util.genai.content import get_content_length_limit
 
 # ---------------------------------------------------------------------------
 # Private fixture: independent tracer + exporter for direct wrapper tests.
@@ -2717,6 +2719,84 @@ class TestRunTaskContentCapture:
 class TestHandleCommandContentCapture:
     """Tests HandleCommandWrapper with OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT
     enabled to cover tool_call_arguments and tool_call_result attribute lines."""
+
+    @pytest.fixture
+    def capture_tool_content(self, monkeypatch, request, limit):
+        monkeypatch.delenv("ALGOTUNE_OTEL_MAX_CONTENT_LENGTH", raising=False)
+        monkeypatch.setenv(
+            "OTEL_INSTRUMENTATION_GENAI_MESSAGE_CONTENT_MAX_LENGTH", limit
+        )
+        get_content_length_limit.cache_clear()
+        request.addfinalizer(get_content_length_limit.cache_clear)
+        monkeypatch.setattr(
+            _wrappers_module,
+            "OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT",
+            True,
+        )
+
+    @pytest.mark.parametrize(
+        "limit, local",
+        [
+            ("8", None),
+            ("256", "8"),
+            ("unlimited", "8"),
+            ("8", "0"),
+            ("unlimited", "0"),
+            ("unlimited", None),
+        ],
+    )
+    def test_tool_content_limit(
+        self, _otel, capture_tool_content, limit, local, monkeypatch
+    ):
+        if local is not None:
+            monkeypatch.setenv("ALGOTUNE_OTEL_MAX_CONTENT_LENGTH", local)
+        tracer, exporter = _otel
+        command = types.SimpleNamespace(
+            command="edit", args={"code": "x" * 5000}
+        )
+        result = {"success": True, "message": "y" * 5000}
+        wrapper = HandleCommandWrapper(tracer)
+        actual = wrapper(lambda *_: result, CommandHandlers(), (command,), {})
+        assert actual is result
+        attrs = exporter.get_finished_spans()[0].attributes
+        if local == "0":
+            assert attrs["gen_ai.tool.call.arguments"] == ""
+            assert attrs["gen_ai.tool.call.result"] == ""
+            return
+        if local is None and limit == "unlimited":
+            assert (
+                json.loads(attrs["gen_ai.tool.call.arguments"]) == command.args
+            )
+            assert attrs["gen_ai.tool.call.result"] == result["message"]
+            return
+        assert "gen_ai.tool.call.arguments" not in attrs
+        assert (
+            attrs["loongsuite.tool.call.arguments.limit_action"] == "omitted"
+        )
+        assert attrs["gen_ai.tool.call.result"] == "y" * 8
+        assert attrs["loongsuite.tool.call.result.original_length"] == 5000
+
+    @pytest.mark.parametrize("limit", ["8", "unlimited"])
+    def test_result_capture_failure(self, _otel, capture_tool_content, limit):
+        class Unserializable:
+            def __str__(self):
+                raise ValueError("cannot serialize")
+
+        tracer, exporter = _otel
+        wrapper = HandleCommandWrapper(tracer)
+        args = (types.SimpleNamespace(command="edit", args={}),)
+        result = {"success": True, "message": Unserializable()}
+        assert (
+            wrapper(lambda *_: result, CommandHandlers(), args, {}) is result
+        )
+        attrs = exporter.get_finished_spans()[0].attributes
+        assert attrs["algo.command.success"] is True
+        assert "gen_ai.tool.call.result" not in attrs
+
+        error = RuntimeError("command failed")
+        with pytest.raises(RuntimeError) as caught:
+            wrapper(mock.Mock(side_effect=error), CommandHandlers(), args, {})
+        assert caught.value is error
 
     def test_tool_args_captured(self, _otel):
         tracer, exporter = _otel

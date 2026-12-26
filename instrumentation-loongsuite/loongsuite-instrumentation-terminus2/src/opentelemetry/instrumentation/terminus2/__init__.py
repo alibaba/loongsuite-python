@@ -67,6 +67,7 @@ from opentelemetry.instrumentation.instrumentor import BaseInstrumentor
 from opentelemetry.instrumentation.terminus2.package import _instruments
 from opentelemetry.instrumentation.utils import unwrap
 from opentelemetry.trace import SpanKind, Status, StatusCode
+from opentelemetry.util.genai.content import set_content_attribute
 
 logger = logging.getLogger(__name__)
 
@@ -140,11 +141,8 @@ _GEN_AI_REACT_ROUND = "gen_ai.react.round"
 _GEN_AI_REACT_FINISH_REASON = "gen_ai.react.finish_reason"
 
 # ── Content capture ─────────────────────────────────────────────────────────
-# Inputs / outputs (instruction text, terminal keystrokes, terminal output,
-# AgentResult summary) are captured **unconditionally and untruncated** —
-# they are the primary observability signal for terminus-2. If full content
-# is undesirable in a given deployment, configure exporter-side filtering or
-# attribute-length limits in the SDK instead.
+# Capture is unconditional. The optional GenAI limit only applies to tool
+# arguments and results. Task instructions and agent summaries stay intact.
 
 
 def _commands_to_arguments_json(commands) -> str:
@@ -683,7 +681,9 @@ class _ExecuteCommandsWrapper:
 
             arguments_json = _commands_to_arguments_json(commands)
             # Spec attribute (gen-ai.md §Tool)
-            span.set_attribute(_GEN_AI_TOOL_CALL_ARGUMENTS, arguments_json)
+            set_content_attribute(
+                span, _GEN_AI_TOOL_CALL_ARGUMENTS, arguments_json
+            )
 
             try:
                 result = wrapped(*args, **kwargs)
@@ -698,7 +698,9 @@ class _ExecuteCommandsWrapper:
             if terminal_output is not None:
                 output_text = str(terminal_output)
                 # Spec attribute (gen-ai.md §Tool)
-                span.set_attribute(_GEN_AI_TOOL_CALL_RESULT, output_text)
+                set_content_attribute(
+                    span, _GEN_AI_TOOL_CALL_RESULT, output_text
+                )
 
             span.set_status(Status(StatusCode.OK))
             return result

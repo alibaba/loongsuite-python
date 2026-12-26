@@ -36,6 +36,7 @@ from opentelemetry.semconv.attributes import (
 )
 from opentelemetry.trace import Span
 from opentelemetry.trace.propagation import set_span_in_context
+from opentelemetry.util.genai import content
 from opentelemetry.util.genai.extended_semconv.gen_ai_extended_attributes import (  # pylint: disable=no-name-in-module
     GEN_AI_EMBEDDINGS_DIMENSION_COUNT,
     GEN_AI_REACT_FINISH_REASON,
@@ -280,36 +281,35 @@ def _get_tool_call_data_attributes(
     tool_call_arguments: Any,
     tool_call_result: Any,
 ) -> dict[str, Any]:
-    """
-    Get tool call arguments and result attributes.
-    This is a controlled operation that only records sensitive tool data when:
-    - Experimental mode is enabled
-    - Content capturing mode is SPAN_ONLY or SPAN_AND_EVENT
-
-    Returns empty dict if not in experimental mode or content capturing is disabled.
-    """
+    """Record tool fields independently, only when span capture is enabled."""
     attributes: dict[str, Any] = {}
-    if not is_experimental_mode() or get_content_capturing_mode() not in (
-        ContentCapturingMode.SPAN_ONLY,
-        ContentCapturingMode.SPAN_AND_EVENT,
-    ):
+    if not content.captures_span_content():
         return attributes
 
-    if tool_call_arguments is not None:
-        if isinstance(tool_call_arguments, str):
-            attributes[GEN_AI_TOOL_CALL_ARGUMENTS] = tool_call_arguments
-        else:
-            attributes[GEN_AI_TOOL_CALL_ARGUMENTS] = gen_ai_json_dumps(
-                tool_call_arguments
-            )
-
-    if tool_call_result is not None:
-        if isinstance(tool_call_result, str):
-            attributes[GEN_AI_TOOL_CALL_RESULT] = tool_call_result
-        else:
-            attributes[GEN_AI_TOOL_CALL_RESULT] = gen_ai_json_dumps(
-                tool_call_result
-            )
+    for key, value in (
+        (GEN_AI_TOOL_CALL_ARGUMENTS, tool_call_arguments),
+        (GEN_AI_TOOL_CALL_RESULT, tool_call_result),
+    ):
+        if value is None:
+            continue
+        if isinstance(value, str):
+            attributes.update(content.content_attributes(key, value))
+            continue
+        try:
+            text = gen_ai_json_dumps(value)
+        except (TypeError, ValueError, RecursionError):
+            if content.get_content_length_limit() is None:
+                raise
+            try:
+                text = gen_ai_json_dumps(value, default=str)
+            except (TypeError, ValueError, RecursionError):
+                # A cycle or unsupported key has no valid JSON representation.
+                prefix = key.removeprefix("gen_ai.")
+                attributes[f"loongsuite.{prefix}.limit_action"] = "omitted"
+                continue
+        attributes.update(
+            content.content_attributes(key, text, compact_json=True)
+        )
 
     return attributes
 
@@ -526,19 +526,21 @@ def _apply_execute_tool_finish_attributes(
     if invocation.tool_type is not None:
         attributes[GenAI.GEN_AI_TOOL_TYPE] = invocation.tool_type
 
-    # Opt-in attributes (sensitive data - controlled by content capturing mode)
-    attributes.update(
-        _get_tool_call_data_attributes(
-            invocation.tool_call_arguments,
-            invocation.tool_call_result,
-        )
-    )
+    arguments = invocation.tool_call_arguments
+    result = invocation.tool_call_result
+    custom = invocation.attributes
+    if (
+        GEN_AI_TOOL_CALL_ARGUMENTS in custom
+        or GEN_AI_TOOL_CALL_RESULT in custom
+    ) and content.get_content_length_limit() is not None:
+        # Resolve overrides before applying capture and length checks.
+        custom = dict(custom)
+        arguments = custom.pop(GEN_AI_TOOL_CALL_ARGUMENTS, arguments)
+        result = custom.pop(GEN_AI_TOOL_CALL_RESULT, result)
 
-    # Skill attributes (conditionally set when this tool execution loaded a skill)
+    attributes.update(_get_tool_call_data_attributes(arguments, result))
     _apply_skill_attributes(attributes, invocation)
-
-    # Custom attributes
-    attributes.update(invocation.attributes)
+    attributes.update(custom)
 
     # Explicit skill fields take precedence over generic custom attributes.
     _apply_skill_attributes(attributes, invocation)

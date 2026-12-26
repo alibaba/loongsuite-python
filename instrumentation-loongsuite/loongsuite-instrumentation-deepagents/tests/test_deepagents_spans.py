@@ -247,7 +247,8 @@ def test_deepagents_tool_call_creates_two_react_steps(
         spans, step_spans[0], "TOOL", "execute_tool lookup_city"
     )
     assert tool_span.attributes["gen_ai.tool.call.id"] == "call_1"
-    assert tool_span.attributes["gen_ai.tool.call.arguments"] == "city"
+    arguments = json.loads(tool_span.attributes["gen_ai.tool.call.arguments"])
+    assert arguments == {"query": "city"}
     assert tool_span.attributes["gen_ai.tool.call.result"] == "Hangzhou"
 
     (final_llm,) = _assert_kind_under_step(spans, step_spans[1], "LLM")

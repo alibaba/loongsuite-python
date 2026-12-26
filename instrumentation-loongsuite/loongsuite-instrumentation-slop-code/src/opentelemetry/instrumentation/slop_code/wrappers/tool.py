@@ -14,6 +14,7 @@ from opentelemetry.instrumentation.slop_code.utils import (
 )
 from opentelemetry.semconv._incubating.attributes import gen_ai_attributes
 from opentelemetry.trace import SpanKind, Status, StatusCode
+from opentelemetry.util.genai import content
 from opentelemetry.util.genai.extended_semconv import (
     gen_ai_extended_attributes,
 )
@@ -22,7 +23,12 @@ logger = logging.getLogger(__name__)
 
 
 def _json_attr(value) -> str:
-    return truncate_text(json.dumps(value, ensure_ascii=False, default=str))
+    text = json.dumps(value, ensure_ascii=False, default=str)
+    return (
+        truncate_text(text)
+        if content.get_content_length_limit() is None
+        else text
+    )
 
 
 class _ToolExecuteActionWrapper:
@@ -45,7 +51,9 @@ class _ToolExecuteActionWrapper:
             "gen_ai.tool.name": "bash",
             "gen_ai.tool.type": "function",
             "gen_ai.tool.description": "Execute a shell command in the benchmark environment",
-            "gen_ai.tool.call.arguments": _json_attr({"command": command}),
+            **content.content_attributes(
+                "gen_ai.tool.call.arguments", _json_attr({"command": command})
+            ),
         }
         with self._tracer.start_as_current_span(
             name="execute_tool bash",
@@ -54,14 +62,15 @@ class _ToolExecuteActionWrapper:
         ) as span:
             try:
                 result = wrapped(*args, **kwargs)
-                span.set_attribute(
-                    "gen_ai.tool.call.result", _json_attr(result)
+                content.set_content_attribute(
+                    span, "gen_ai.tool.call.result", _json_attr(result)
                 )
                 span.set_status(Status(StatusCode.OK))
                 return result
             except Exception as exc:
                 span.record_exception(exc)
-                span.set_attribute(
+                content.set_content_attribute(
+                    span,
                     "gen_ai.tool.call.result",
                     _json_attr(
                         {"error": str(exc), "error.type": type(exc).__name__}

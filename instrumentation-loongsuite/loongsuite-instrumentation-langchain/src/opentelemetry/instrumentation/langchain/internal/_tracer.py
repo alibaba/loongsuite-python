@@ -88,7 +88,7 @@ from opentelemetry.trace import (
     get_tracer,
     set_span_in_context,
 )
-from opentelemetry.util.genai import utils
+from opentelemetry.util.genai import content, utils
 from opentelemetry.util.genai.extended_handler import ExtendedTelemetryHandler
 from opentelemetry.util.genai.extended_types import (
     ExecuteToolInvocation,
@@ -753,15 +753,15 @@ class LoongsuiteTracer(BaseTracer):
         try:
             inv: ExecuteToolInvocation = rd.invocation
             outputs = getattr(run, "outputs", None) or {}
-            output = outputs.get("output")
-            if output is None:
-                output = ""
-            elif hasattr(output, "content"):
-                # Extract content from ToolMessage instance
-                output = output.content
-            if not isinstance(output, str):
-                output = _safe_json(output)
-            inv.tool_call_result = output
+            legacy = content.get_content_length_limit() is None
+            if legacy or content.captures_span_content():
+                output = outputs.get("output")
+                if legacy and output is None:
+                    output = ""
+                output = getattr(output, "content", output)
+                if legacy and not isinstance(output, str):
+                    output = _safe_json(output)
+                inv.tool_call_result = output
             self._handler.stop_execute_tool(inv)
         except Exception:
             logger.debug("Failed to stop Tool span", exc_info=True)

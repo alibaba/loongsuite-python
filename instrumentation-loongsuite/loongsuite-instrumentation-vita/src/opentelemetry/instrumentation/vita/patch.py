@@ -32,6 +32,7 @@ from contextvars import ContextVar
 from typing import Optional
 
 from opentelemetry.trace import SpanKind, Status, StatusCode
+from opentelemetry.util.genai import content
 from opentelemetry.util.genai.extended_handler import ExtendedTelemetryHandler
 from opentelemetry.util.genai.extended_semconv import (
     gen_ai_extended_attributes,
@@ -465,16 +466,19 @@ def wrap_get_response(
         tool_type="function",
     )
 
-    # tool_call_arguments
-    if message and hasattr(message, "arguments") and message.arguments:
-        try:
-            invocation.tool_call_arguments = json.dumps(
-                message.arguments, ensure_ascii=False, default=str
-            )[:_MAX_CONTENT_LEN]
-        except Exception:
-            invocation.tool_call_arguments = str(message.arguments)[
-                :_MAX_CONTENT_LEN
-            ]
+    legacy = content.get_content_length_limit() is None
+    capture = legacy or content.captures_span_content()
+    if capture and message and getattr(message, "arguments", None):
+        args_value = message.arguments
+        if legacy:
+            try:
+                args_value = json.dumps(
+                    args_value, ensure_ascii=False, default=str
+                )
+            except Exception:
+                args_value = str(args_value)
+            args_value = args_value[:_MAX_CONTENT_LEN]
+        invocation.tool_call_arguments = args_value
 
     handler.start_execute_tool(invocation)
 
@@ -482,10 +486,12 @@ def wrap_get_response(
         result = wrapped(*args, **kwargs)
 
         # tool_call_result
-        if result and getattr(result, "content", None):
-            invocation.tool_call_result = str(result.content)[
-                :_MAX_CONTENT_LEN
-            ]
+        if capture and result and getattr(result, "content", None):
+            invocation.tool_call_result = (
+                str(result.content)[:_MAX_CONTENT_LEN]
+                if legacy
+                else result.content
+            )
 
         # Check if tool reported an error
         if result and getattr(result, "error", False):

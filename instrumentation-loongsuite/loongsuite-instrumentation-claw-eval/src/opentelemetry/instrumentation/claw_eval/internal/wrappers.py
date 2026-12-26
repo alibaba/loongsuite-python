@@ -43,6 +43,7 @@ from opentelemetry.trace import (
     Tracer,
     set_span_in_context,
 )
+from opentelemetry.util.genai.content import set_content_attribute
 
 try:
     from aliyun.sdk.extension.arms.semconv import _SUPPRESS_LLM_SDK_KEY
@@ -149,11 +150,7 @@ _entry_capture: ContextVar["list[dict[str, Any]] | None"] = ContextVar(
 
 
 def _safe_json(obj: Any) -> str:
-    """JSON-serialize ``obj`` for span attributes.
-
-    Content is intentionally NOT truncated: downstream consumers (evaluators,
-    SLS analytics) need the full request/response payloads.
-    """
+    """Serialize the full payload before applying span content limits."""
     try:
         return json.dumps(obj, ensure_ascii=False, default=str)
     except Exception:
@@ -161,11 +158,7 @@ def _safe_json(obj: Any) -> str:
 
 
 def _extract_tool_result_text(result) -> str:
-    """Extract text content from a ToolResultBlock for gen_ai.tool.call.result.
-
-    Tool output is intentionally NOT truncated so downstream consumers see the
-    full payload returned to the agent.
-    """
+    """Extract the full tool result before applying span content limits."""
     content = getattr(result, "content", None)
     if not content:
         return ""
@@ -856,7 +849,8 @@ class ToolDispatchWrapper:
                     "claw_eval.sandbox.remote", sandbox_url is not None
                 )
             if tool_input is not None:
-                span.set_attribute(
+                set_content_attribute(
+                    span,
                     GEN_AI_TOOL_CALL_ARGUMENTS,
                     _safe_json(tool_input),
                 )
@@ -889,7 +883,7 @@ def _extract_dispatch_attrs(span, result) -> None:
         span.set_status(Status(StatusCode.ERROR))
     output_text = _extract_tool_result_text(tool_result)
     if output_text:
-        span.set_attribute(GEN_AI_TOOL_CALL_RESULT, output_text)
+        set_content_attribute(span, GEN_AI_TOOL_CALL_RESULT, output_text)
 
 
 # ---------------------------------------------------------------------------

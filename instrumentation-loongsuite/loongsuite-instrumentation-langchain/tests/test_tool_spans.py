@@ -29,6 +29,7 @@ from opentelemetry.semconv._incubating.attributes import (
     gen_ai_attributes as GenAIAttributes,
 )
 from opentelemetry.trace import StatusCode
+from opentelemetry.util.genai import content
 
 
 @tool
@@ -88,6 +89,138 @@ class TestToolSpanCreation:
             s for s in spans if s.status.status_code == StatusCode.ERROR
         ]
         assert len(error_spans) >= 1
+
+
+def _assert_result_omitted(attrs):
+    assert GEN_AI_TOOL_CALL_RESULT not in attrs
+    assert attrs["loongsuite.tool.call.result.limit_action"] == "omitted"
+
+
+def test_runtime_length_override(
+    instrument, span_exporter, set_content_limit, monkeypatch
+):
+    set_content_limit(None)
+    assert content.get_content_length_limit() is None
+    monkeypatch.setattr(content, "get_content_length_limit", lambda: 0)
+
+    @tool
+    def lookup(text: str):
+        """Return a structured result larger than the legacy limit."""
+        return {"text": text}
+
+    result = lookup.invoke({"text": "x" * 5000})
+    attrs = _find_tool_spans(span_exporter)[-1].attributes
+    assert json.loads(attrs[GEN_AI_TOOL_CALL_RESULT]) == result
+
+
+@pytest.mark.parametrize("limit", [None, "", "4096", "8192", "unlimited"])
+def test_tool_result_limit(
+    instrument, span_exporter, set_content_limit, limit
+):
+    set_content_limit(limit)
+    value = {"items": ["x" * 5000]}
+    encoded_value = json.dumps(value)
+
+    @tool
+    def lookup(encoded: bool):
+        """Return the same result as a dictionary or JSON string."""
+        return encoded_value if encoded else value
+
+    for encoded, expected in ((False, value), (True, encoded_value)):
+        assert lookup.invoke({"encoded": encoded}) == expected
+        attrs = _find_tool_spans(span_exporter)[-1].attributes
+        if not limit and not encoded:
+            assert (
+                attrs[GEN_AI_TOOL_CALL_RESULT]
+                == encoded_value[:4096] + "...[truncated]"
+            )
+        elif limit == "4096":
+            _assert_result_omitted(attrs)
+        else:
+            assert json.loads(attrs[GEN_AI_TOOL_CALL_RESULT]) == value
+
+
+def test_bracketed_tool_result(instrument, span_exporter, set_content_limit):
+    set_content_limit("16")
+    value = "[2026-12-25 12:34:56] completed [ok]"
+
+    @tool
+    def lookup(key: str):
+        """Return a log line."""
+        return value
+
+    assert lookup.invoke({"key": "x"}) == value
+    attrs = _find_tool_spans(span_exporter)[-1].attributes
+    assert attrs[GEN_AI_TOOL_CALL_RESULT] == value[:16]
+    assert attrs["loongsuite.tool.call.result.limit_action"] == "truncated"
+    assert attrs["loongsuite.tool.call.result.original_length"] == len(value)
+
+
+def test_json_result_compaction(instrument, span_exporter, set_content_limit):
+    set_content_limit("7")
+
+    @tool
+    def lookup(key: str):
+        """Return a pre-serialized JSON result."""
+        return value
+
+    value = '{"a": 1}'
+    assert lookup.invoke({"key": "x"}) == value
+    attrs = _find_tool_spans(span_exporter)[-1].attributes
+    assert attrs[GEN_AI_TOOL_CALL_RESULT] == '{"a":1}'
+
+    value = json.dumps([12345] * 10_000)
+    assert lookup.invoke({"key": "x"}) == value
+    attrs = _find_tool_spans(span_exporter)[-1].attributes
+    _assert_result_omitted(attrs)
+    assert attrs["loongsuite.tool.call.result.original_length"] == len(value)
+
+
+@pytest.mark.parametrize("limit", ["32", "unlimited"])
+def test_non_json_tool_result_is_omitted(
+    instrument, span_exporter, set_content_limit, limit
+):
+    set_content_limit(limit)
+    value = {("USD", "EUR"): [0.95] * 20}
+
+    @tool
+    def quotes(currency: str):
+        """Return quotes by currency pair."""
+        return value
+
+    assert quotes.invoke({"currency": "USD"}) == value
+    attrs = _find_tool_spans(span_exporter)[-1].attributes
+    assert GEN_AI_TOOL_CALL_ARGUMENTS in attrs
+    _assert_result_omitted(attrs)
+
+
+@pytest.mark.parametrize(
+    "value, limit",
+    [
+        (123456, "3"),
+        (1.23e20, "4"),
+        ("1.23e+20", "4"),
+        ("true", "3"),
+        ("false", "3"),
+        ("null", "3"),
+    ],
+)
+def test_oversized_json_scalar_is_omitted(
+    instrument, span_exporter, set_content_limit, value, limit
+):
+    set_content_limit(limit)
+
+    @tool
+    def lookup(key: str):
+        """Return a scalar or its JSON representation."""
+        return value
+
+    assert lookup.invoke({"key": "x"}) == value
+    attrs = _find_tool_spans(span_exporter)[-1].attributes
+    _assert_result_omitted(attrs)
+    assert attrs["loongsuite.tool.call.result.original_length"] == len(
+        str(value)
+    )
 
 
 class TestToolInputOutputContent:
