@@ -27,6 +27,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Upgrade the vulnerable packages in the development `uv.lock` and the
   `uv-pre-commit` hook.
   ([#288](https://github.com/alibaba/loongsuite-python/pull/288))
+- Stop pinning pytest 7.4.4 and pytest-asyncio 0.21.0 in the test
+  requirements of the Anthropic, Claude Agent SDK, DashScope, Mem0, Microsoft
+  Agent Framework, Qwen-Agent and SWE-agent instrumentations and of GenAI
+  Utils, as the other LoongSuite packages already do. Those pytest-asyncio
+  releases call asyncio APIs that Python 3.14 deprecates and Python 3.16
+  removes, and pytest before 9.0.3 is affected by CVE-2025-71176.
 
 ### Fixed
 
