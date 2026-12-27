@@ -37,7 +37,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Regenerate the `loongsuite-distro` bootstrap registry, which pinned
   LoongSuite instrumentations to old development versions and lacked DeerFlow,
   OpenAI Agents and SWE-agent, and check in CI that the generated files are up
-  to date.
+  to date. The generator now stops with an error when it cannot read the
+  version of a LoongSuite instrumentation, instead of leaving it out of the
+  registry.
 
 ## Version 0.9.0 (2026-09-07)
 

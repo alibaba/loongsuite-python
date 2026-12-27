@@ -15,8 +15,11 @@
 from __future__ import annotations
 
 import importlib.util
+import os
 import sys
 from pathlib import Path
+
+import pytest
 
 SCRIPT_PATH = Path(__file__).parents[1] / "generate_loongsuite_bootstrap.py"
 SPEC = importlib.util.spec_from_file_location(
@@ -170,3 +173,42 @@ def test_registry_loader_builds_bootstrap_gen_compatible_lists(tmp_path):
     assert registry.default_instrumentations == [
         "loongsuite-instrumentation-dashscope==0.1.0"
     ]
+
+
+def test_package_scan_fails_when_hatch_version_fails(monkeypatch, tmp_path):
+    # Leaving the package out would remove its registry fragment.
+    hatch = tmp_path / "bin" / "hatch"
+    hatch.parent.mkdir()
+    hatch.write_text(
+        "#!/bin/sh\necho 'no version found' >&2\nexit 1\n",
+        encoding="utf-8",
+    )
+    hatch.chmod(0o755)
+    monkeypatch.setenv(
+        "PATH", f"{hatch.parent}{os.pathsep}{os.environ['PATH']}"
+    )
+    package_path = (
+        tmp_path
+        / "instrumentation-loongsuite"
+        / "loongsuite-instrumentation-crewai"
+    )
+    package_path.mkdir(parents=True)
+    (package_path / "pyproject.toml").write_text(
+        '[project]\nname = "loongsuite-instrumentation-crewai"\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(generate, "root_path", tmp_path)
+    monkeypatch.setattr(
+        generate,
+        "_load_upstream_bootstrap_context",
+        lambda: ({}, [], lambda independent_packages: []),
+    )
+
+    with pytest.raises(
+        RuntimeError,
+        match=(
+            "could not get hatch version from "
+            "loongsuite-instrumentation-crewai: no version found"
+        ),
+    ):
+        generate.get_instrumentation_packages()

@@ -404,7 +404,7 @@ def get_instrumentation_packages(
                     shell=True,
                     cwd=pkg_dir,
                     universal_newlines=True,
-                    stderr=subprocess.DEVNULL,
+                    stderr=subprocess.PIPE,
                 ).strip()
 
                 # Read pyproject.toml
@@ -456,13 +456,11 @@ def get_instrumentation_packages(
                     seen_packages[pkg_name] = len(packages)
                     packages.append(new_pkg)
             except subprocess.CalledProcessError as e:
-                logger.warning(
-                    f"Could not get hatch version from {pkg_dir.name}: {e}"
-                )
-                continue
-            except Exception as e:
-                logger.warning(f"Failed to process {pkg_dir.name}: {e}")
-                continue
+                # Skipping the package would remove its registry fragment.
+                raise RuntimeError(
+                    f"could not get hatch version from {pkg_dir.name}: "
+                    f"{e.stderr.strip() or e}"
+                ) from e
 
     return packages
 
