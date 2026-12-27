@@ -51,5 +51,13 @@ include = [
 [tool.hatch.build.targets.wheel]
 packages = ["src/opentelemetry"]
 
+[tool.loongsuite.bootstrap]
+# What loongsuite-bootstrap --auto-detect looks for before it installs this
+# instrumentation: DeerFlow 2.x, the deerflow-harness distribution of its
+# repository, which no extra installs (see package.py). The .dev0 bound
+# accepts the development versions of DeerFlow's main branch, such as
+# 2.3.0.dev0, as the instrumentation does.
+libraries = ["deerflow-harness >= 2.0.0.dev0, < 3"]
+
 [tool.loongsuite.readme]
 supported-packages = ["deerflow-harness >= 2, < 3 (official source distribution)"]

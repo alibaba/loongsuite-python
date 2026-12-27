@@ -23,6 +23,8 @@ REGISTRY = {
     "source": "loongsuite",
     "package": "loongsuite-instrumentation-deerflow",
     "instrumentation": "loongsuite-instrumentation-deerflow==0.10.0.dev",
-    "libraries": [],
-    "default": True,
+    "libraries": [
+        "deerflow-harness >= 2.0.0.dev0, < 3",
+    ],
+    "default": False,
 }
