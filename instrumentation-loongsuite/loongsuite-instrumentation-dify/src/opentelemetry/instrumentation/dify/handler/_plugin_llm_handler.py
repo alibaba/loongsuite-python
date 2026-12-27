@@ -15,8 +15,9 @@
 import json
 import time
 from copy import deepcopy
+from io import StringIO
 from logging import getLogger
-from typing import Any, Callable, Dict, Generator, Mapping, Tuple
+from typing import Any, Callable, Dict, Generator, Mapping, Optional, Tuple
 
 from opentelemetry import trace as trace_api
 from opentelemetry.instrumentation.dify._base_wrapper import LLMBaseWrapper
@@ -24,13 +25,16 @@ from opentelemetry.instrumentation.dify.capture_content import (
     process_content,
     set_dict_value,
 )
+from opentelemetry.instrumentation.dify.env_utils import (
+    is_capture_content_enabled,
+)
 from opentelemetry.instrumentation.dify.semconv import (
     GEN_AI_INPUT_MESSAGES,
     GEN_AI_OUTPUT_MESSAGES,
     SpanKindValues,
 )
 from opentelemetry.trace.status import Status, StatusCode
-from opentelemetry.util.genai.content import message_attributes
+from opentelemetry.util.genai import content as genai_content
 
 logger = getLogger(__name__)
 
@@ -95,7 +99,7 @@ class PluginLLMHandler(LLMBaseWrapper):
 
             # 处理 prompt messages
             attributes.update(
-                message_attributes(
+                genai_content.message_attributes(
                     GEN_AI_INPUT_MESSAGES,
                     self._get_input_messages(kwargs),
                     dumps=json.dumps,
@@ -148,36 +152,28 @@ class PluginLLMHandler(LLMBaseWrapper):
         return input_messages
 
     def append_chunk_content(
-        self, chunk: Any, content: str, last_content_len: int
-    ) -> Tuple[str, int]:
-        """从 chunk 中提取 content 并添加到已有内容中"""
-        # 如果已经超过最大长度,直接返回
-        if last_content_len >= self.MAX_CONTENT_LEN:
-            return content, last_content_len
-
-        try:
-            delta = getattr(chunk, "delta", None)
-            if delta:
-                message = getattr(delta, "message", None)
-                if message:
-                    chunk_content = getattr(message, "content", None)
-                    if chunk_content:
-                        chunk_content = str(chunk_content)
-                        chunk_len = len(chunk_content)
-                        # 检查添加新内容后是否超过长度限制
-                        if (
-                            last_content_len + chunk_len
-                            <= self.MAX_CONTENT_LEN
-                        ):
-                            content = f"{content}{chunk_content}"
-                            last_content_len += chunk_len
-        except Exception:
-            logger.debug(
-                "Exception occurred during chunk content processing",
-                exc_info=True,
-            )
-
-        return content, last_content_len
+        self, chunk: Any, content: StringIO, limit: Optional[int]
+    ) -> int:
+        """Buffer a contiguous prefix and count escaped characters left out."""
+        size = content.tell()
+        if limit is None and size >= self.MAX_CONTENT_LEN:
+            return 0
+        delta = getattr(chunk, "delta", None)
+        message = delta and getattr(delta, "message", None)
+        value = message and getattr(message, "content", None)
+        if not value:
+            return 0
+        text = str(value)
+        if limit is None:
+            # Preserve the legacy whole-chunk cutoff when no limit is configured.
+            if size + len(text) > self.MAX_CONTENT_LEN:
+                return 0
+        elif limit and size + len(text) > limit:
+            room = limit - size
+            content.write(text[:room])
+            return genai_content.escaped_length(text, room)
+        content.write(text)
+        return 0
 
     def extract_output_attributes(
         self, chunk: Any, content: str, is_last_chunk: bool = False
@@ -266,7 +262,7 @@ class PluginLLMHandler(LLMBaseWrapper):
                         attributes["gen_ai.usage.total_tokens"] = total_tokens
 
             attributes.update(
-                message_attributes(
+                genai_content.message_attributes(
                     GEN_AI_OUTPUT_MESSAGES, [output_message], dumps=json.dumps
                 )
             )
@@ -308,33 +304,46 @@ class PluginLLMHandler(LLMBaseWrapper):
             first_chunk_time = time.time()
             result = wrapped(*args, **kwargs)
             if isinstance(result, Generator):
-                content = ""
-                last_content_len = 0
+                content = StringIO()
+                limit = (
+                    genai_content.get_content_length_limit()
+                    if is_capture_content_enabled()
+                    else None
+                )
+                omitted = 0
                 is_first_chunk = True
                 last_chunk = None
 
                 for chunk in result:
                     yield chunk
+                    last_chunk = chunk
                     try:
-                        last_chunk = chunk
-                        # 处理上一个 chunk
-                        content, last_content_len = self.append_chunk_content(
-                            last_chunk, content, last_content_len
+                        omitted += self.append_chunk_content(
+                            chunk, content, limit
                         )
-                        if is_first_chunk:
-                            ttfc = time.time() - first_chunk_time
-                            is_first_chunk = False
                     except Exception:
-                        pass
+                        logger.debug(
+                            "Failed to collect chunk content", exc_info=True
+                        )
+                    if is_first_chunk:
+                        ttfc = time.time() - first_chunk_time
+                        is_first_chunk = False
 
                 try:
                     # 处理最后一个 chunk
                     if last_chunk and span:
                         output_attributes, input_tokens, output_tokens = (
                             self.extract_output_attributes(
-                                last_chunk, content, is_last_chunk=True
+                                last_chunk,
+                                content.getvalue(),
+                                is_last_chunk=True,
                             )
                         )
+                        length_key = (
+                            "loongsuite.output.messages.original_length"
+                        )
+                        if omitted and length_key in output_attributes:
+                            output_attributes[length_key] += omitted
                         self.record_llm_input_tokens(
                             tokens=input_tokens, model_name=model
                         )

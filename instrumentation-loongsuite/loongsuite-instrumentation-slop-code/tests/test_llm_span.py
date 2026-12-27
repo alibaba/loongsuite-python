@@ -14,12 +14,16 @@
 
 """Tests for LLM span (grade_file_async - Rubric Judge)."""
 
+import json
 from unittest.mock import MagicMock
 
 import pytest
 
 from opentelemetry.trace import SpanKind, StatusCode
-from opentelemetry.util.genai import content
+from opentelemetry.util.genai import content, utils
+from opentelemetry.util.genai.extended_environment_variables import (
+    OTEL_INSTRUMENTATION_GENAI_MESSAGE_CONTENT_MAX_LENGTH as LENGTH,
+)
 
 
 @pytest.mark.asyncio
@@ -183,8 +187,13 @@ class TestLLMSpan:
         assert len(llm_spans) == 1
         assert llm_spans[0].attributes["gen_ai.system"] == "bedrock"
 
+    @pytest.mark.parametrize(
+        "limit, text",
+        [(None, "Score: 9"), (None, "x" * 1000), (128, "Score: 9" * 125)],
+        ids=["short", "legacy", "truncated"],
+    )
     async def test_llm_span_with_choices_output(
-        self, span_exporter, tracer_provider
+        self, span_exporter, tracer_provider, monkeypatch, limit, text
     ):
         """LLM span should capture output choices when available."""
         import slop_code.metrics.rubric.router as mod
@@ -193,21 +202,23 @@ class TestLLMSpan:
             SlopCodeInstrumentor,
         )
 
+        if limit is None:
+            monkeypatch.delenv(LENGTH, raising=False)
+        else:
+            monkeypatch.setenv(LENGTH, str(limit))
+        content.get_content_length_limit.cache_clear()
         original = mod.grade_file_async
 
+        def choices(value):
+            return [
+                {
+                    "index": 0,
+                    "message": {"role": "assistant", "content": value},
+                }
+            ]
+
         async def grade_with_choices(*args, **kwargs):
-            grades = [{"score": 9, "reasoning": "Excellent"}]
-            response_data = {
-                "id": "resp-456",
-                "usage": {
-                    "prompt_tokens": 300,
-                    "completion_tokens": 100,
-                },
-                "choices": [
-                    {"message": {"role": "assistant", "content": "Score: 9"}}
-                ],
-            }
-            return grades, response_data
+            return [{"score": 9}], {"choices": choices(text)}
 
         mod.grade_file_async = grade_with_choices
 
@@ -220,7 +231,7 @@ class TestLLMSpan:
             provider = MagicMock()
             provider.value = "openrouter"
 
-            await mod.grade_file_async(
+            _, response = await mod.grade_file_async(
                 "prefix",
                 "criteria",
                 "file.py",
@@ -236,10 +247,25 @@ class TestLLMSpan:
                 if s.attributes.get("gen_ai.span.kind") == "LLM"
             ]
             assert len(llm_spans) == 1
-            span = llm_spans[0]
-            assert "gen_ai.output.messages" in span.attributes
-            assert "Score: 9" in span.attributes["gen_ai.output.messages"]
+            assert response["choices"] == choices(text)
+            attrs = llm_spans[0].attributes
+            value = attrs["gen_ai.output.messages"]
+            if limit is None:
+                assert value == json.dumps(choices(text))[:1024]
+                assert "loongsuite.output.messages.limit_action" not in attrs
+            else:
+                room = limit - len(utils.gen_ai_json_dumps(choices("")))
+                assert len(value) == limit
+                assert json.loads(value) == choices(text[:room])
+                assert (
+                    attrs["loongsuite.output.messages.limit_action"]
+                    == "truncated"
+                )
+                assert attrs[
+                    "loongsuite.output.messages.original_length"
+                ] == len(utils.gen_ai_json_dumps(choices(text)))
         finally:
+            content.get_content_length_limit.cache_clear()
             instrumentor.uninstrument()
             mod.grade_file_async = original
 

@@ -242,12 +242,13 @@ def _limited(key: str, length: int, value: str | None) -> dict[str, Any]:
     return attributes
 
 
-def _escaped_length(text: str) -> int:
-    if len(text) <= 8192:
+def escaped_length(text: str, start: int = 0) -> int:
+    """Count JSON-escaped characters from start without copying a large suffix."""
+    if not start and len(text) <= 8192:
         return len(encode_basestring(text)) - 2
     return sum(
         len(encode_basestring(text[i : i + 8192])) - 2
-        for i in range(0, len(text), 8192)
+        for i in range(start, len(text), 8192)
     )
 
 
@@ -286,7 +287,7 @@ def _encode_message(message: Any, limit: int) -> tuple[str, int]:
             if isinstance(value, bytes):
                 extra += 4 * ((len(value) + 2) // 3)  # base64
             else:
-                extra += _escaped_length(value)
+                extra += escaped_length(value)
             # This item cannot fit. Only its original length is needed.
             part = {**part, key: ""}
         return part
@@ -294,6 +295,8 @@ def _encode_message(message: Any, limit: int) -> tuple[str, int]:
     if _is_dict(message) and message.get("parts"):
         parts = [part_value(p) for p in message["parts"]]
         message = {**message, "parts": parts}
+    elif _is_dict(message) and _is_dict(message.get("message")):
+        message = {**message, "message": part_value(message["message"])}
     else:
         message = part_value(message)
     value = utils.gen_ai_json_dumps(message)
@@ -303,12 +306,12 @@ def _encode_message(message: Any, limit: int) -> tuple[str, int]:
 def _text_prefix(text: str, room: int) -> str:
     """Fit the longest prefix, measuring escapes only within the budget."""
     end = min(len(text), room)
-    if _escaped_length(text[:end]) <= room:
+    if escaped_length(text[:end]) <= room:
         return text[:end]
     low = 0
     while low + 1 < end:
         mid = (low + end) // 2
-        size = _escaped_length(text[low:mid])
+        size = escaped_length(text[low:mid])
         if size <= room:
             low = mid
             room -= size
@@ -321,6 +324,18 @@ def _fit_text(message: Any, budget: int) -> str | None:
     """Prefer visible text over reasoning without splitting structured parts."""
     if not _is_dict(message):
         return None
+    # Provider choices wrap the assistant text in a nested message.
+    nested = message.get("message")
+    if _is_dict(nested) and isinstance(nested.get("content"), str):
+        trimmed = {**nested, "content": ""}
+        choice = {**message, "message": trimmed}
+        room = budget - len(utils.gen_ai_json_dumps(choice))
+        prefix = _text_prefix(nested["content"], max(0, room))
+        if not prefix:
+            return None
+        trimmed["content"] = prefix
+        return utils.gen_ai_json_dumps(choice)
+
     parts = message.get("parts")
     kept: list[dict[str, Any]] = []
     if parts is not None:
@@ -344,7 +359,7 @@ def _fit_text(message: Any, budget: int) -> str | None:
             kept.append({**part, "content": prefix})
         if len(prefix) < len(text):
             break
-        budget -= _escaped_length(prefix) + 1  # comma
+        budget -= escaped_length(prefix) + 1  # comma
     if not kept:
         return None
     return utils.gen_ai_json_dumps(
@@ -384,8 +399,8 @@ def message_attributes(
             if index and length > limit and _plain_input(message):
                 length += (
                     _TEXT_OVERHEAD
-                    + _escaped_length(message.role)
-                    + _escaped_length(message.parts[0].content)
+                    + escaped_length(message.role)
+                    + escaped_length(message.parts[0].content)
                     + 1
                 )
                 continue
