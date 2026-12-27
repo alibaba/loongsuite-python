@@ -71,6 +71,7 @@ from opentelemetry.instrumentation.bfclv4.utils import (
     to_text_output,
     truncate_text,
 )
+from opentelemetry.util.genai.content import set_content_attribute
 from opentelemetry.util.genai.extended_handler import (
     get_extended_telemetry_handler,
 )
@@ -579,12 +580,14 @@ def _set_tool_call_span_attrs(
         if tool_type:
             span.set_attribute(GEN_AI_TOOL_TYPE_ATTR, tool_type)
         if arguments is not None:
-            span.set_attribute(
+            set_content_attribute(
+                span,
                 GEN_AI_TOOL_CALL_ARGUMENTS_ATTR,
                 _span_attr_value(arguments),
             )
         if result is not None:
-            span.set_attribute(
+            set_content_attribute(
+                span,
                 GEN_AI_TOOL_CALL_RESULT_ATTR,
                 _span_attr_value(result),
             )

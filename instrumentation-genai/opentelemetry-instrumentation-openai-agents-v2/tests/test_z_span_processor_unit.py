@@ -371,6 +371,26 @@ def test_attribute_builders(processor_setup):
     assert function_attrs[sp.GEN_AI_OUTPUT_TYPE] == sp.GenAIOutputType.JSON
 
 
+def test_tool_content_limit(processor_setup, monkeypatch, request):
+    content = pytest.importorskip("opentelemetry.util.genai.content")
+    monkeypatch.setenv(
+        "OTEL_INSTRUMENTATION_GENAI_MESSAGE_CONTENT_MAX_LENGTH", "3"
+    )
+    content.get_content_length_limit.cache_clear()
+    request.addfinalizer(content.get_content_length_limit.cache_clear)
+    processor, _ = processor_setup
+    payload = sp.ContentPayload(tool_arguments='{"a":1}', tool_result="abcdef")
+    attrs = _collect(
+        processor._get_attributes_from_function_span_data(
+            FunctionSpanData(name="lookup"), payload
+        )
+    )
+    assert sp.GEN_AI_TOOL_CALL_ARGUMENTS not in attrs
+    assert attrs["loongsuite.tool.call.arguments.limit_action"] == "omitted"
+    assert attrs[sp.GEN_AI_TOOL_CALL_RESULT] == "abc"
+    assert payload.tool_result == "abcdef"
+
+
 def test_extract_genai_attributes_unknown_type(processor_setup):
     processor, _ = processor_setup
 

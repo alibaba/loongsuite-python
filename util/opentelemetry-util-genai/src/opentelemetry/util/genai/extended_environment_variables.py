@@ -18,8 +18,9 @@ OTEL_INSTRUMENTATION_GENAI_MESSAGE_CONTENT_MAX_LENGTH = (
 """
 .. envvar:: OTEL_INSTRUMENTATION_GENAI_MESSAGE_CONTENT_MAX_LENGTH
 
-The maximum length of message content to capture. Content exceeding this length will be truncated.
-Defaults to 8192.
+Maximum number of characters per tool call argument or result attribute on spans.
+Set to a positive integer or ``unlimited``.
+If unset or empty, existing instrumentation limits apply.
 """
 
 OTEL_INSTRUMENTATION_GENAI_MESSAGE_CONTENT_CAPTURE_STRATEGY = (

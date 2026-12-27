@@ -19,4 +19,5 @@ wrapt>=1.0.0
 httpx>=0.24.0
 
 -e opentelemetry-instrumentation
+-e util/opentelemetry-util-genai
 -e instrumentation-loongsuite/loongsuite-instrumentation-openhands

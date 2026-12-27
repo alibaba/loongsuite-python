@@ -16,6 +16,8 @@
 
 from __future__ import annotations
 
+from importlib.metadata import distribution
+
 from opentelemetry.instrumentation.deepagents import DeepAgentsInstrumentor
 from opentelemetry.instrumentation.deepagents.internal.patch import (
     DEEPAGENTS_METADATA_KEY,
@@ -25,6 +27,9 @@ from opentelemetry.instrumentation.deepagents.internal.patch import (
     _mark_graph,
     _wrap_graph_methods,
     uninstrument_create_deep_agent,
+)
+from opentelemetry.instrumentation.dependencies import (
+    get_dist_dependency_conflicts,
 )
 from opentelemetry.instrumentation.langchain import LangChainInstrumentor
 from opentelemetry.instrumentation.langgraph import LangGraphInstrumentor
@@ -69,6 +74,12 @@ def _cleanup_instrumentors() -> None:
     ):
         if instrumentor.is_instrumented_by_opentelemetry:
             instrumentor.uninstrument()
+
+
+def test_auto_instrumentation_accepts_installed_deepagents():
+    # The auto-loader checks the installed distribution before instrument().
+    dist = distribution("loongsuite-instrumentation-deepagents")
+    assert get_dist_dependency_conflicts(dist) is None
 
 
 def test_uninstrument_cleans_dependencies_it_instrumented():

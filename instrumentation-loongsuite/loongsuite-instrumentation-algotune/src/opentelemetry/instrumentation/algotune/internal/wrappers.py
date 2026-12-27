@@ -47,6 +47,7 @@ from opentelemetry import context as otel_context
 from opentelemetry import trace as trace_api
 from opentelemetry.instrumentation.algotune.config import (
     OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT,
+    _int_env,
 )
 from opentelemetry.instrumentation.algotune.internal.utils import (
     ALGOTUNE_FRAMEWORK_VALUE,
@@ -72,6 +73,7 @@ from opentelemetry.trace import (
     Tracer,
     set_span_in_context,
 )
+from opentelemetry.util.genai import content
 
 logger = logging.getLogger(__name__)
 
@@ -649,6 +651,20 @@ def _extract_command_name(result: Any) -> str:
 # ---------------------------------------------------------------------------
 
 
+def _set_tool_content(span: Span, key: str, value: Any) -> None:
+    if content.get_content_length_limit() is None:
+        span.set_attribute(key, truncate(value))
+        return
+    # An unset cap defers to the shared limit. An explicit zero hides content.
+    local = _int_env("ALGOTUNE_OTEL_MAX_CONTENT_LENGTH", "-1")
+    if local == 0:
+        span.set_attribute(key, "")
+        return
+    span.set_attributes(
+        content.content_attributes(key, _text_value(value), local_limit=local)
+    )
+
+
 class HandleCommandWrapper:
     """TOOL span around ``CommandHandlers.handle_command``."""
 
@@ -693,9 +709,10 @@ class HandleCommandWrapper:
                 and cmd_args is not None
             ):
                 try:
-                    span.set_attribute(
+                    _set_tool_content(
+                        span,
                         GenAI.GEN_AI_TOOL_CALL_ARGUMENTS,
-                        truncate(json.dumps(cmd_args, default=str)),
+                        json.dumps(cmd_args, default=str),
                     )
                 except Exception:  # noqa: BLE001
                     pass
@@ -714,12 +731,16 @@ class HandleCommandWrapper:
                     span.set_status(Status(StatusCode.ERROR, "command failed"))
 
                 if OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT:
-                    msg = result.get("message")
-                    if msg:
-                        span.set_attribute(
-                            GenAI.GEN_AI_TOOL_CALL_RESULT,
-                            truncate(msg),
-                        )
+                    try:
+                        msg = result.get("message")
+                        if msg:
+                            _set_tool_content(
+                                span,
+                                GenAI.GEN_AI_TOOL_CALL_RESULT,
+                                msg,
+                            )
+                    except Exception:  # noqa: BLE001
+                        pass
 
                 # Best-effort snapshot detection (only present for ``edit``).
                 data = result.get("data")

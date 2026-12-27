@@ -94,6 +94,7 @@ from .span_processor import (
     _delete_attr,
     _is_exception_event,
     _is_maf_span,
+    _limit_span_content,
     _mcp_tool_name,
     _normalize_finish_reason_value,
     _normalize_provider,
@@ -1026,6 +1027,7 @@ def _finalize_with_util_genai(span: OtelSpan) -> None:
 
         span_kind, op_name = _classify_span(name, existing_op, span)
         _set_common_live_attributes(span, span_kind, op_name)
+        _limit_span_content(span, span)
 
         if span_kind == GenAISpanKind.LLM:
             _apply_llm_finish_attributes(span, _llm_invocation(span, op_name))

@@ -432,10 +432,50 @@ def _extract_finish_reasons(run: Any) -> list[str] | None:
     return reasons or None
 
 
+def _response_model_from_metadata(metadata: Any) -> str | None:
+    if isinstance(metadata, dict):
+        for key in ("model_name", "model"):
+            model = metadata.get(key)
+            if isinstance(model, str) and model.strip():
+                return model
+    return None
+
+
 def _extract_response_model(run: Any) -> str | None:
-    outputs = getattr(run, "outputs", None) or {}
-    llm_output = outputs.get("llm_output") or {}
-    return llm_output.get("model_name") or llm_output.get("model")
+    outputs = getattr(run, "outputs", None)
+    if not isinstance(outputs, dict):
+        return None
+    model = _response_model_from_metadata(outputs.get("llm_output"))
+    if model:
+        return model
+
+    # A span has only one response model. Avoid guessing for mixed batches.
+    result = None
+    generations = outputs.get("generations")
+    if not isinstance(generations, list):
+        return None
+    for group in generations:
+        if not isinstance(group, list):
+            continue
+        for generation in group:
+            if not isinstance(generation, dict):
+                continue
+            message = generation.get("message")
+            if isinstance(message, dict):
+                # model_dump() stores metadata directly, dumpd() under kwargs.
+                metadata = message.get("response_metadata")
+                kwargs = message.get("kwargs")
+                if not metadata and isinstance(kwargs, dict):
+                    metadata = kwargs.get("response_metadata")
+            else:
+                metadata = getattr(message, "response_metadata", None)
+            model = _response_model_from_metadata(metadata)
+            if model is None:
+                continue
+            if result is not None and result != model:
+                return None
+            result = model
+    return result
 
 
 # ---------------------------------------------------------------------------

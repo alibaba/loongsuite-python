@@ -55,6 +55,7 @@ from opentelemetry.sdk.trace import (
 from opentelemetry.trace import Span as OtelSpan
 from opentelemetry.trace import SpanKind
 from opentelemetry.trace.span import TraceState  # noqa: F401
+from opentelemetry.util.genai.content import content_updates
 from opentelemetry.util.genai.utils import gen_ai_json_dumps
 
 from .semantic_conventions import (
@@ -417,6 +418,15 @@ def _normalize_finish_reasons(live_span: OtelSpan, readable: Any) -> None:
         _set_attr_on_both(
             live_span, readable, GEN_AI_RESPONSE_FINISH_REASONS, parsed
         )
+
+
+def _limit_span_content(live: OtelSpan, readable: Any) -> None:
+    for key, replacement in content_updates(_span_attrs(readable)):
+        if key not in replacement:
+            _delete_attr(live, key)
+            _delete_attr(readable, key)
+        for name, value in replacement.items():
+            _set_attr_on_both(live, readable, name, value)
 
 
 def _normalize_input_messages(
@@ -881,6 +891,7 @@ class MAFSemanticProcessor(SpanProcessor):
             )
             if classified is None:
                 return
+            _limit_span_content(live, span)
             span_kind, op_name = classified
 
             # TTFT backfill for LLM spans with streaming events

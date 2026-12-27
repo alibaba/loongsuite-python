@@ -64,7 +64,7 @@ TOOL spans set ``gen_ai.tool.call.arguments`` (always, including ``"{}"``
 when empty) and ``gen_ai.tool.call.result`` for observations. They do
 not set OpenInference ``input.value`` / ``output.value``.
 
-Capture is always on and content is emitted untruncated.
+Capture is always on and content is unbounded by default.
 """
 
 from __future__ import annotations
@@ -110,6 +110,7 @@ from opentelemetry.trace import (
     Tracer,
     set_span_in_context,
 )
+from opentelemetry.util.genai.content import set_content_attribute
 
 logger = logging.getLogger(__name__)
 
@@ -1690,14 +1691,16 @@ class RuntimeRunActionWrapper:
                 args_json = to_json_str(arguments_dict)
                 if not args_json:
                     args_json = "{}"
-                span.set_attribute(GEN_AI_TOOL_CALL_ARGUMENTS, args_json)
+                set_content_attribute(
+                    span, GEN_AI_TOOL_CALL_ARGUMENTS, args_json
+                )
                 preview_field, preview_text = _first_preview_field(action)
                 if preview_text:
                     span.set_attribute(
                         f"openhands.action.{preview_field}", preview_text
                     )
             except Exception:
-                span.set_attribute(GEN_AI_TOOL_CALL_ARGUMENTS, "{}")
+                set_content_attribute(span, GEN_AI_TOOL_CALL_ARGUMENTS, "{}")
 
             ctx = set_span_in_context(span)
             token = otel_context.attach(ctx)
@@ -1896,7 +1899,7 @@ def _annotate_observation(span: trace_api.Span, observation: Any) -> None:
         result_payload.setdefault("observation", obs_type)
         out = to_json_str(result_payload)
         if out:
-            span.set_attribute(GEN_AI_TOOL_CALL_RESULT, out)
+            set_content_attribute(span, GEN_AI_TOOL_CALL_RESULT, out)
     except Exception:
         pass
 
