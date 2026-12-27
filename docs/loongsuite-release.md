@@ -512,7 +512,7 @@ git push origin v0.1.0
 
 1. **归档 Changelog**：将各 changelog 文件中的 `Unreleased` 部分标记为已发布的版本号和日期
 2. **升级模块版本**：将 `instrumentation-loongsuite/` 下所有模块的 `version.py` 以及 `loongsuite-distro/src/loongsuite/distro/version.py` 升级为下一个开发版本
-3. **重新生成 bootstrap 注册表**：运行 `tox -c tox-loongsuite.ini -e generate-loongsuite`，使 `loongsuite-distro` 的 bootstrap 注册表使用新的开发版本
+3. **重新生成 bootstrap 注册表**：运行 `tox -c tox-loongsuite.ini -e generate-loongsuite` 中的生成脚本，使 `loongsuite-distro` 的 bootstrap 注册表使用新的开发版本
 
 **版本升级规则：** 发布 `0.1.0` → 模块版本改为 `0.2.0.dev`（minor 版本 +1，后缀 `.dev`）
 
