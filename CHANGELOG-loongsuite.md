@@ -24,6 +24,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Use `InMemoryLogRecordExporter` in the tests of the Anthropic, Google ADK,
+  LangChain, LlamaIndex, Mem0, Qwen-Agent and Vita instrumentations, instead of
+  `InMemoryLogExporter`, which OpenTelemetry SDK 1.39.0 deprecates. The
+  `oldest` environments, which install SDK 1.37, fall back to
+  `InMemoryLogExporter`.
 - Upgrade the vulnerable packages in the development `uv.lock` and the
   `uv-pre-commit` hook.
   ([#288](https://github.com/alibaba/loongsuite-python/pull/288))
