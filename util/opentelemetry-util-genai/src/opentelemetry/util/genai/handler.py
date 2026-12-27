@@ -68,10 +68,6 @@ from typing import Any, Iterator, Protocol
 
 from opentelemetry import baggage
 from opentelemetry import context as otel_context
-from opentelemetry._logs import (
-    LoggerProvider,
-    get_logger,
-)
 from opentelemetry.context import (  # LoongSuite Extension
     _RUNTIME_CONTEXT,
     Context,
@@ -87,6 +83,10 @@ from opentelemetry.trace import (
     TracerProvider,
     get_tracer,
     set_span_in_context,
+)
+from opentelemetry.util.genai._logs_compat import (  # LoongSuite Extension
+    LoggerProvider,
+    get_logger,
 )
 from opentelemetry.util.genai.metrics import InvocationMetricsRecorder
 from opentelemetry.util.genai.span_utils import (

@@ -23,7 +23,6 @@ from __future__ import annotations
 from dataclasses import asdict
 from typing import Any
 
-from opentelemetry._logs import Logger, LogRecord
 from opentelemetry.context import get_current
 from opentelemetry.semconv._incubating.attributes import (
     gen_ai_attributes as GenAI,
@@ -37,6 +36,7 @@ from opentelemetry.semconv.attributes import (
 from opentelemetry.trace import Span
 from opentelemetry.trace.propagation import set_span_in_context
 from opentelemetry.util.genai import content
+from opentelemetry.util.genai._logs_compat import Logger, LogRecord
 from opentelemetry.util.genai.extended_semconv.gen_ai_extended_attributes import (  # pylint: disable=no-name-in-module
     GEN_AI_EMBEDDINGS_DIMENSION_COUNT,
     GEN_AI_REACT_FINISH_REASON,
