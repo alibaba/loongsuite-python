@@ -50,3 +50,6 @@ include = [
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/opentelemetry"]
+
+[tool.loongsuite.readme]
+supported-packages = ["deerflow-harness >= 2, < 3 (official source distribution)"]

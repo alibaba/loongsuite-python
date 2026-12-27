@@ -34,6 +34,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Restore AgentScope and Anthropic CI coverage with newer OpenTelemetry and
   Anthropic SDKs. Run DeerFlow lint without fetching its test dependencies.
+- Regenerate the `loongsuite-distro` bootstrap registry, which pinned
+  LoongSuite instrumentations to old development versions and lacked DeerFlow,
+  OpenAI Agents and SWE-agent, and check in CI that the generated files are up
+  to date.
 
 ## Version 0.9.0 (2026-09-07)
 
