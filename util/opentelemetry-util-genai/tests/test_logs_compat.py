@@ -90,7 +90,8 @@ def test_handler_exports_event_with_logger_provider_scope(monkeypatch):
     monkeypatch.setenv(OTEL_INSTRUMENTATION_GENAI_EMIT_EVENT, "true")
     exporter = InMemoryLogRecordExporter()
     logger_provider = LoggerProvider(shutdown_on_exit=False)
-    logger_provider.add_log_record_processor(SimpleLogRecordProcessor(exporter))
+    processor = SimpleLogRecordProcessor(exporter)
+    logger_provider.add_log_record_processor(processor)
     tracer_provider = TracerProvider(shutdown_on_exit=False)
 
     is_experimental_mode.cache_clear()
