@@ -31,7 +31,6 @@ from types import TracebackType
 from typing import Any, Dict, List, Optional, Type, Union
 
 from opentelemetry import context as context_api
-from opentelemetry._logs import LogRecord, get_logger
 from opentelemetry.context import _SUPPRESS_INSTRUMENTATION_KEY
 from opentelemetry.trace import set_span_in_context
 from opentelemetry.util.genai import content
@@ -63,6 +62,13 @@ from opentelemetry.util.genai.utils import (
     gen_ai_json_dumps,
     should_emit_event,
 )
+
+# opentelemetry-api 1.46.0 publishes the logs API as opentelemetry.logs, and
+# importing the old opentelemetry._logs module emits a DeprecationWarning.
+try:
+    from opentelemetry.logs import LogRecord, get_logger
+except ImportError:  # opentelemetry-api < 1.46.0
+    from opentelemetry._logs import LogRecord, get_logger
 
 _logger = logging.getLogger(__name__)
 _REASONING_OUTPUT_TOKENS = "gen_ai.usage.reasoning.output_tokens"

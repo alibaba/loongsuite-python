@@ -60,6 +60,10 @@ The intentional product delta is kept small and explicit:
   ships the 0.x shared GenAI util;
 - LoongSuite completion hooks, metrics, and asynchronous multimodal processing
   remain active.
+- `_compat.py` and `instrumentor.py` import the logs API from
+  `opentelemetry.logs` and fall back to the deprecated `opentelemetry._logs`
+  on opentelemetry-api releases before 1.46.0, which this package still
+  supports.
 
 The audit also found lifecycle defects that are still present in the frozen
 release and the audited upstream `main` snapshot. They are kept as isolated

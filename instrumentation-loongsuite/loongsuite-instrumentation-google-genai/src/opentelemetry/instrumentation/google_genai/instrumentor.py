@@ -17,7 +17,6 @@
 
 from typing import Any, Collection, Optional
 
-from opentelemetry._logs import get_logger_provider
 from opentelemetry.instrumentation.instrumentor import BaseInstrumentor
 from opentelemetry.metrics import get_meter_provider
 from opentelemetry.trace import get_tracer_provider
@@ -37,6 +36,13 @@ from .interactions import (
     instrument_interactions,
     uninstrument_interactions,
 )
+
+# opentelemetry-api 1.46.0 publishes the logs API as opentelemetry.logs, and
+# importing the old opentelemetry._logs module emits a DeprecationWarning.
+try:
+    from opentelemetry.logs import get_logger_provider
+except ImportError:  # opentelemetry-api < 1.46.0
+    from opentelemetry._logs import get_logger_provider
 
 
 class GoogleGenAiSdkInstrumentor(BaseInstrumentor):
