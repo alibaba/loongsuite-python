@@ -9,8 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Support configurable length limits for tool call arguments and results
-  via `OTEL_INSTRUMENTATION_GENAI_MESSAGE_CONTENT_MAX_LENGTH`.
+- Limit tool call arguments and results, model input and output messages,
+  and system instructions on spans with `OTEL_INSTRUMENTATION_GENAI_MESSAGE_CONTENT_MAX_LENGTH`.
   ([#308](https://github.com/alibaba/loongsuite-python/issues/308))
 - Test on Python 3.15 and add the Python 3.15 classifier.
 

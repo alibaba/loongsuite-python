@@ -1027,7 +1027,7 @@ def _finalize_with_util_genai(span: OtelSpan) -> None:
 
         span_kind, op_name = _classify_span(name, existing_op, span)
         _set_common_live_attributes(span, span_kind, op_name)
-        _limit_span_content(span, span)
+        _limit_span_content(span, span, span_kind)
 
         if span_kind == GenAISpanKind.LLM:
             _apply_llm_finish_attributes(span, _llm_invocation(span, op_name))

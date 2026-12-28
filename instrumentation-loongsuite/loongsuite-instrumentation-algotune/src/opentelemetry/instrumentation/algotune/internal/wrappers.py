@@ -651,7 +651,7 @@ def _extract_command_name(result: Any) -> str:
 # ---------------------------------------------------------------------------
 
 
-def _set_tool_content(span: Span, key: str, value: Any) -> None:
+def _set_content(span: Span, key: str, value: Any) -> None:
     if content.get_content_length_limit() is None:
         span.set_attribute(key, truncate(value))
         return
@@ -709,7 +709,7 @@ class HandleCommandWrapper:
                 and cmd_args is not None
             ):
                 try:
-                    _set_tool_content(
+                    _set_content(
                         span,
                         GenAI.GEN_AI_TOOL_CALL_ARGUMENTS,
                         json.dumps(cmd_args, default=str),
@@ -734,7 +734,7 @@ class HandleCommandWrapper:
                     try:
                         msg = result.get("message")
                         if msg:
-                            _set_tool_content(
+                            _set_content(
                                 span,
                                 GenAI.GEN_AI_TOOL_CALL_RESULT,
                                 msg,
@@ -1344,8 +1344,10 @@ class TogetherModelQueryWrapper:
                     if OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT:
                         msg = result.get("message")
                         if msg:
-                            span.set_attribute(
-                                GenAI.GEN_AI_OUTPUT_MESSAGES, truncate(msg)
+                            _set_content(
+                                span,
+                                GenAI.GEN_AI_OUTPUT_MESSAGES,
+                                msg if isinstance(msg, str) else truncate(msg),
                             )
                 return result
             finally:

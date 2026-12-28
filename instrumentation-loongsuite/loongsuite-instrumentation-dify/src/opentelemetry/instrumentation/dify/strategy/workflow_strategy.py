@@ -67,6 +67,7 @@ from opentelemetry.semconv._incubating.attributes.gen_ai_attributes import (
     GEN_AI_USAGE_PROMPT_TOKENS,
 )
 from opentelemetry.trace.status import Status, StatusCode
+from opentelemetry.util.genai.content import message_attributes
 
 _DIFY_APP_NAME_KEY = _get_dify_app_name_key()
 
@@ -883,13 +884,21 @@ class WorkflowNodeFinishStrategy(ProcessStrategy):
                     llm_attributes[GEN_AI_SYSTEM] = provider
 
         if process_data := getattr(event, "process_data", None):
-            llm_attributes[GEN_AI_INPUT_MESSAGES] = self._get_input_messages(
-                process_data
+            llm_attributes.update(
+                message_attributes(
+                    GEN_AI_INPUT_MESSAGES,
+                    self._get_input_messages(process_data),
+                    dumps=json.dumps,
+                )
             )
 
         if outputs := getattr(event, "outputs", None):
-            llm_attributes[GEN_AI_OUTPUT_MESSAGES] = self._get_output_messages(
-                outputs
+            llm_attributes.update(
+                message_attributes(
+                    GEN_AI_OUTPUT_MESSAGES,
+                    self._get_output_messages(outputs),
+                    dumps=json.dumps,
+                )
             )
 
             if usage := self._get_data(outputs, "usage", None):
@@ -907,7 +916,7 @@ class WorkflowNodeFinishStrategy(ProcessStrategy):
                     llm_attributes[GEN_AI_USAGE_TOTAL_TOKENS] = total_tokens
         return llm_attributes
 
-    def _get_output_messages(self, outputs) -> str:
+    def _get_output_messages(self, outputs) -> list:
         output_messages = []
         output_message: Dict[str, Any] = {"role": "assistant"}
         if text := self._get_data(outputs, "text", None):
@@ -917,12 +926,12 @@ class WorkflowNodeFinishStrategy(ProcessStrategy):
         if finish_reason := self._get_data(outputs, "finish_reason", None):
             output_message["finish_reason"] = finish_reason
         output_messages.append(output_message)
-        return json.dumps(output_messages)
+        return output_messages
 
-    def _get_input_messages(self, process_data) -> str:
+    def _get_input_messages(self, process_data) -> list:
         input_messages = []
         if "prompts" not in process_data:
-            return json.dumps(input_messages)
+            return input_messages
         prompts = process_data["prompts"]
         for prompt in prompts:
             input_message = {}
@@ -936,7 +945,7 @@ class WorkflowNodeFinishStrategy(ProcessStrategy):
                     }
                 ]
             input_messages.append(input_message)
-        return json.dumps(input_messages)
+        return input_messages
 
     def _extract_outputs(self, outputs):
         if outputs is None:

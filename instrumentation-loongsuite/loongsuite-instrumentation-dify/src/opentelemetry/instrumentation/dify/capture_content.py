@@ -22,6 +22,7 @@ from opentelemetry.instrumentation.dify.semconv import (
     INPUT_VALUE,
     OUTPUT_VALUE,
 )
+from opentelemetry.util.genai import content as genai_content
 
 content_key = [
     INPUT_VALUE,
@@ -73,7 +74,11 @@ def is_content_key(key: str) -> bool:
 
 def process_content(content: str | None) -> str:
     if is_capture_content_enabled():
-        if content is not None and len(content) > max_content_length:
+        if (
+            content is not None
+            and len(content) > max_content_length
+            and genai_content.get_content_length_limit() is None
+        ):
             content = content[:max_content_length] + "..."
         return content
     elif content is None:

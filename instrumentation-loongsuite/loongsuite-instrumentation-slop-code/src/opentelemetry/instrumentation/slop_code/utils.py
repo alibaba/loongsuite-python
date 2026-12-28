@@ -14,9 +14,11 @@
 
 """Utility functions for slop-code instrumentation."""
 
+import json
 from typing import Any, Optional
 
 from opentelemetry.trace import Span
+from opentelemetry.util.genai import content
 
 SYSTEM_NAME = "slop-code"
 MAX_ATTR_LEN = 1024
@@ -60,12 +62,19 @@ def truncate_text(value: str, limit: int = MAX_ATTR_LEN) -> str:
 
 def json_dumps_attr(value: Any) -> str:
     """Serialize a value as JSON for ARMS GenAI string attributes."""
-    import json
-
     return truncate_text(json.dumps(value, ensure_ascii=False, default=str))
 
 
-def genai_messages(messages: Any) -> str:
+def json_content(value) -> str:
+    text = json.dumps(value, ensure_ascii=False, default=str)
+    return (
+        truncate_text(text)
+        if content.get_content_length_limit() is None
+        else text
+    )
+
+
+def normalize_messages(messages: Any) -> list:
     """Normalize chat-like messages to the ARMS GenAI message schema."""
     normalized = []
     for item in messages or []:
@@ -85,4 +94,8 @@ def genai_messages(messages: Any) -> str:
                 "parts": [{"type": "text", "content": str(content)}],
             }
         )
-    return json_dumps_attr(normalized)
+    return normalized
+
+
+def genai_messages(messages: Any) -> str:
+    return json_dumps_attr(normalize_messages(messages))

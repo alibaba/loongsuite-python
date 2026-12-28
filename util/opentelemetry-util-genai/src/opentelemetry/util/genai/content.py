@@ -12,23 +12,31 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Length limits for tool arguments and results on GenAI spans."""
+"""Length limits for captured GenAI span content."""
 
 from __future__ import annotations
 
 import logging
 import os
 import re
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from dataclasses import asdict
 from functools import lru_cache
+from json.encoder import encode_basestring
 from typing import Any
+
+from typing_extensions import TypeGuard
 
 from opentelemetry.trace import Span
 from opentelemetry.util.genai import utils
 from opentelemetry.util.genai.extended_environment_variables import (
     OTEL_INSTRUMENTATION_GENAI_MESSAGE_CONTENT_MAX_LENGTH,
 )
-from opentelemetry.util.genai.types import ContentCapturingMode
+from opentelemetry.util.genai.types import (
+    ContentCapturingMode,
+    InputMessage,
+    Text,
+)
 
 _SPACE = re.compile(r"[ \t\r\n]*")
 # Match the same number syntax and constants as json.loads.
@@ -56,6 +64,11 @@ _INTEGER_ITEMS = re.compile(
     rf"(?:-?{_INTEGER}, ?){{8,64}}"
 )
 
+MESSAGE_KEYS = (
+    "gen_ai.input.messages",
+    "gen_ai.output.messages",
+    "gen_ai.system_instructions",
+)
 _TOOL_KEYS = (
     "gen_ai.tool.call.arguments",
     "gen_ai.tool.call.result",
@@ -193,7 +206,7 @@ def content_attributes(
     if limit is not None and local_limit > 0:
         limit = min(limit or local_limit, local_limit)
     if (
-        key not in _TOOL_KEYS
+        (key not in _TOOL_KEYS and key not in MESSAGE_KEYS)
         or not limit
         or not isinstance(value, str)
         or len(value) <= limit
@@ -215,14 +228,201 @@ def content_attributes(
                 return {key: compact}
             structured = True
 
+    return _limited(key, len(value), None if structured else value[:limit])
+
+
+def _limited(key: str, length: int, value: str | None) -> dict[str, Any]:
     prefix = "loongsuite." + key.removeprefix("gen_ai.")
     attributes: dict[str, Any] = {
-        f"{prefix}.original_length": len(value),
-        f"{prefix}.limit_action": "omitted" if structured else "truncated",
+        f"{prefix}.original_length": length,
+        f"{prefix}.limit_action": "omitted" if value is None else "truncated",
     }
-    if not structured:
-        attributes[key] = value[:limit]
+    if value is not None:
+        attributes[key] = value
     return attributes
+
+
+def escaped_length(text: str, start: int = 0) -> int:
+    """Count JSON-escaped characters from start without copying a large suffix."""
+    if not start and len(text) <= 8192:
+        return len(encode_basestring(text)) - 2
+    return sum(
+        len(encode_basestring(text[i : i + 8192])) - 2
+        for i in range(start, len(text), 8192)
+    )
+
+
+# After the budget is exhausted, count ordinary chat history without
+# constructing a dictionary and JSON string for every discarded turn.
+_TEXT_OVERHEAD = len(
+    utils.gen_ai_json_dumps(asdict(InputMessage("", [Text("")])))
+)
+
+
+def _plain_input(message: Any) -> bool:
+    return (
+        message.__class__ is InputMessage
+        and len(message.parts) == 1
+        and message.parts[0].__class__ is Text
+        and isinstance(message.parts[0].content, str)
+        and isinstance(message.role, str)
+    )
+
+
+def _is_dict(value: object) -> TypeGuard[dict[str, Any]]:
+    return isinstance(value, dict)
+
+
+def _encode_message(message: Any, limit: int) -> tuple[str, int]:
+    """Count oversized strings in chunks, including JSON escapes."""
+    extra = 0
+
+    def part_value(part: Any) -> Any:
+        nonlocal extra
+        if not _is_dict(part):
+            return part
+        for key, value in part.items():
+            if not isinstance(value, (str, bytes)) or len(value) <= limit:
+                continue
+            if isinstance(value, bytes):
+                extra += 4 * ((len(value) + 2) // 3)  # base64
+            else:
+                extra += escaped_length(value)
+            # This item cannot fit. Only its original length is needed.
+            part = {**part, key: ""}
+        return part
+
+    if _is_dict(message) and message.get("parts"):
+        parts = [part_value(p) for p in message["parts"]]
+        message = {**message, "parts": parts}
+    elif _is_dict(message) and _is_dict(message.get("message")):
+        message = {**message, "message": part_value(message["message"])}
+    else:
+        message = part_value(message)
+    value = utils.gen_ai_json_dumps(message)
+    return value, len(value) + extra
+
+
+def _text_prefix(text: str, room: int) -> str:
+    """Fit the longest prefix, measuring escapes only within the budget."""
+    end = min(len(text), room)
+    if escaped_length(text[:end]) <= room:
+        return text[:end]
+    low = 0
+    while low + 1 < end:
+        mid = (low + end) // 2
+        size = escaped_length(text[low:mid])
+        if size <= room:
+            low = mid
+            room -= size
+        else:
+            end = mid
+    return text[:low]
+
+
+def _fit_text(message: Any, budget: int) -> str | None:
+    """Prefer visible text over reasoning without splitting structured parts."""
+    if not _is_dict(message):
+        return None
+    # Provider choices wrap the assistant text in a nested message.
+    nested = message.get("message")
+    if _is_dict(nested) and isinstance(nested.get("content"), str):
+        trimmed = {**nested, "content": ""}
+        choice = {**message, "message": trimmed}
+        room = budget - len(utils.gen_ai_json_dumps(choice))
+        prefix = _text_prefix(nested["content"], max(0, room))
+        if not prefix:
+            return None
+        trimmed["content"] = prefix
+        return utils.gen_ai_json_dumps(choice)
+
+    parts = message.get("parts")
+    kept: list[dict[str, Any]] = []
+    if parts is not None:
+        budget -= len(utils.gen_ai_json_dumps({**message, "parts": kept}))
+    for part in parts if parts is not None else [message]:
+        if not _is_dict(part):
+            continue
+        if part.get("type") != "text" and not (
+            parts is None
+            and part.get("role") in ("user", "assistant", "system")
+        ):
+            continue
+        text = part.get("content")
+        if not isinstance(text, str) or not text:
+            continue
+        budget -= len(utils.gen_ai_json_dumps({**part, "content": ""}))
+        if budget <= 0:
+            break
+        prefix = _text_prefix(text, budget)
+        if prefix:
+            kept.append({**part, "content": prefix})
+        if len(prefix) < len(text):
+            break
+        budget -= escaped_length(prefix) + 1  # comma
+    if not kept:
+        return None
+    return utils.gen_ai_json_dumps(
+        {**message, "parts": kept} if parts is not None else kept[0]
+    )
+
+
+def message_attributes(
+    key: str,
+    messages: Sequence[Any],
+    *,
+    dumps: Callable[[Any], str] = utils.gen_ai_json_dumps,
+    convert: Callable[[Any], dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Keep recent inputs and leading output choices in their original order."""
+    limit = get_content_length_limit()
+    if not limit or key not in MESSAGE_KEYS:
+        return {
+            key: dumps([convert(m) for m in messages] if convert else messages)
+        }
+
+    # Preserve the adapter's encoder for provider-specific objects.
+    if (
+        not isinstance(messages, list)
+        or not messages
+        or (convert is None and not _is_dict(messages[0]))
+    ):
+        return content_attributes(key, dumps(messages))
+
+    inputs = key == "gen_ai.input.messages"
+    kept: list[str] = []
+    length = 2  # array brackets
+    try:
+        for index, message in enumerate(
+            reversed(messages) if inputs else messages
+        ):
+            if index and length > limit and _plain_input(message):
+                length += (
+                    _TEXT_OVERHEAD
+                    + escaped_length(message.role)
+                    + escaped_length(message.parts[0].content)
+                    + 1
+                )
+                continue
+            if convert:
+                message = convert(message)
+            encoded, size = _encode_message(message, limit)
+            length += size + (index > 0)
+            if length <= limit:
+                kept.append(encoded)
+            elif index == 0:
+                text = _fit_text(message, limit - 2)
+                if text:
+                    kept.append(text)
+    except (TypeError, ValueError, OverflowError, RecursionError):
+        prefix = "loongsuite." + key.removeprefix("gen_ai.")
+        return {f"{prefix}.limit_action": "omitted"}
+    if inputs:
+        kept.reverse()
+    value = "[" + ",".join(kept) + "]"
+    if length <= limit:
+        return {key: value}
+    return _limited(key, length, value if kept else None)
 
 
 def set_content_attribute(span: Span, key: str, value: str) -> None:
@@ -236,11 +436,13 @@ def set_content_attribute(span: Span, key: str, value: str) -> None:
 
 def content_updates(
     attributes: Mapping[str, Any],
+    *,
+    is_llm: bool = False,
 ) -> Iterator[tuple[str, dict[str, Any]]]:
     """Yield replacements for oversized fields, including on framework-owned spans."""
     limit = get_content_length_limit()
     if limit:
-        for key in _TOOL_KEYS:
+        for key in _TOOL_KEYS + (MESSAGE_KEYS if is_llm else ()):
             value = attributes.get(key)
             if isinstance(value, str) and len(value) > limit:
                 yield key, content_attributes(key, value)

@@ -13,10 +13,12 @@
 # limitations under the License.
 
 import asyncio
+import json
 import os
 from typing import Tuple
 from unittest.mock import patch
 
+import pytest
 from google.genai import types as genai_types
 
 from opentelemetry import context as context_api
@@ -39,6 +41,7 @@ from opentelemetry.instrumentation.google_genai.interactions import (
 from opentelemetry.instrumentation.google_genai.message import _to_part
 from opentelemetry.metrics import get_meter_provider
 from opentelemetry.trace import SpanKind, get_tracer_provider
+from opentelemetry.util.genai import content, utils
 from opentelemetry.util.genai.types import Reasoning, Text
 
 from .common.otel_mocker import OTelMocker
@@ -108,6 +111,35 @@ def test_content_capture_does_not_require_legacy_stability_flag():
             '[{"content":"system","type":"text"}]'
         )
     finally:
+        otel.uninstall()
+
+
+@pytest.mark.parametrize("experimental", [True, False])
+def test_system_instruction_limit(monkeypatch, experimental):
+    monkeypatch.setenv(
+        "OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT", "SPAN_ONLY"
+    )
+    monkeypatch.setattr(content, "get_content_length_limit", lambda: 64)
+    monkeypatch.setenv(
+        "OTEL_SEMCONV_STABILITY_OPT_IN",
+        "gen_ai_latest_experimental" if experimental else "",
+    )
+    utils.is_experimental_mode.cache_clear()
+    handler, otel = _handler()
+    try:
+        with handler.inference(
+            provider="gemini", request_model="test"
+        ) as invocation:
+            invocation.system_instruction = [Text("s" * 5000)]
+        attrs = otel.get_finished_spans()[0].attributes
+        value = attrs["gen_ai.system_instructions"]
+        assert len(value) == 64
+        assert json.loads(value)[0]["content"].startswith("s")
+        assert (
+            attrs["loongsuite.system_instructions.limit_action"] == "truncated"
+        )
+    finally:
+        utils.is_experimental_mode.cache_clear()
         otel.uninstall()
 
 

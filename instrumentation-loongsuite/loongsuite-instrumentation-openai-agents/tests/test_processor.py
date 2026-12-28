@@ -14,6 +14,7 @@
 
 """Tests for OTelTracingProcessor spanning all supported SDK span types."""
 
+import json
 import os
 
 import pytest
@@ -37,6 +38,7 @@ from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
     InMemorySpanExporter,
 )
+from opentelemetry.util.genai import content
 
 # -----------------------------------------------------------
 # Helpers: lightweight fakes for the SDK's Trace / Span ABCs
@@ -160,6 +162,21 @@ class TestAgentSpan:
 
 
 class TestGenerationSpan:
+    def test_generation_message_limit(self, setup, monkeypatch):
+        monkeypatch.setattr(content, "get_content_length_limit", lambda: 64)
+        processor, exporter = setup
+        prompt = {"role": "user", "content": "x" * 5000}
+        data = GenerationSpanData(model="gpt-4o", input=[prompt])
+        span = FakeSpan(data, span_id="gen_001")
+        processor.on_span_start(span)
+        processor.on_span_end(span)
+        attrs = exporter.get_finished_spans()[0].attributes
+        value = attrs["gen_ai.input.messages"]
+        assert len(value) == 64
+        assert json.loads(value)[0]["role"] == "user"
+        assert attrs["loongsuite.input.messages.limit_action"] == "truncated"
+        assert len(prompt["content"]) == 5000
+
     def test_generation_span_with_usage(self, setup):
         processor, exporter = setup
         trace = FakeTrace()

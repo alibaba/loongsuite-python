@@ -79,6 +79,14 @@ except ImportError:  # Upstream GenAI Util
     def content_attributes(key: str, value: str) -> dict[str, str]:
         return {key: value}
 
+
+try:
+    from opentelemetry.util.genai.content import message_attributes
+except ImportError:  # Upstream or older GenAI Util
+
+    def message_attributes(key, messages, *, dumps):
+        return {key: dumps(messages)}
+
 # Import all semantic convention constants
 # ---- GenAI semantic convention helpers (embedded from constants.py) ----
 
@@ -1611,6 +1619,35 @@ class GenAISemanticProcessor(TracingProcessor):
         elif _is_instance_of(span_data, HandoffSpanData):
             yield from self._get_attributes_from_handoff_span_data(span_data)
 
+    def _model_message_attributes(
+        self, payload: ContentPayload
+    ) -> Iterator[tuple[str, AttributeValue]]:
+        if not (
+            self.include_sensitive_data and self._content_mode.capture_in_span
+        ):
+            return
+        for key, enabled, messages in (
+            (
+                GEN_AI_INPUT_MESSAGES,
+                self._capture_messages,
+                payload.input_messages,
+            ),
+            (
+                GEN_AI_SYSTEM_INSTRUCTIONS,
+                self._capture_system_instructions,
+                payload.system_instructions,
+            ),
+            (
+                GEN_AI_OUTPUT_MESSAGES,
+                self._capture_messages,
+                payload.output_messages,
+            ),
+        ):
+            if enabled and messages:
+                yield from message_attributes(
+                    key, messages, dumps=safe_json_dumps
+                ).items()
+
     def _get_attributes_from_generation_span_data(
         self, span_data: GenerationSpanData, payload: ContentPayload
     ) -> Iterator[tuple[str, AttributeValue]]:
@@ -1703,39 +1740,7 @@ class GenAISemanticProcessor(TracingProcessor):
             for key, value in _infer_server_attributes(base_url).items():
                 yield key, value
 
-        # Sensitive data capture
-        if (
-            self.include_sensitive_data
-            and self._content_mode.capture_in_span
-            and self._capture_messages
-            and payload.input_messages
-        ):
-            yield (
-                GEN_AI_INPUT_MESSAGES,
-                safe_json_dumps(payload.input_messages),
-            )
-
-        if (
-            self.include_sensitive_data
-            and self._content_mode.capture_in_span
-            and self._capture_system_instructions
-            and payload.system_instructions
-        ):
-            yield (
-                GEN_AI_SYSTEM_INSTRUCTIONS,
-                safe_json_dumps(payload.system_instructions),
-            )
-
-        if (
-            self.include_sensitive_data
-            and self._content_mode.capture_in_span
-            and self._capture_messages
-            and payload.output_messages
-        ):
-            yield (
-                GEN_AI_OUTPUT_MESSAGES,
-                safe_json_dumps(payload.output_messages),
-            )
+        yield from self._model_message_attributes(payload)
 
         # Output type
         yield (
@@ -2040,39 +2045,7 @@ class GenAISemanticProcessor(TracingProcessor):
                 if output_tokens is not None:
                     yield GEN_AI_USAGE_OUTPUT_TOKENS, output_tokens
 
-        # Input/output messages
-        if (
-            self.include_sensitive_data
-            and self._content_mode.capture_in_span
-            and self._capture_messages
-            and payload.input_messages
-        ):
-            yield (
-                GEN_AI_INPUT_MESSAGES,
-                safe_json_dumps(payload.input_messages),
-            )
-
-        if (
-            self.include_sensitive_data
-            and self._content_mode.capture_in_span
-            and self._capture_system_instructions
-            and payload.system_instructions
-        ):
-            yield (
-                GEN_AI_SYSTEM_INSTRUCTIONS,
-                safe_json_dumps(payload.system_instructions),
-            )
-
-        if (
-            self.include_sensitive_data
-            and self._content_mode.capture_in_span
-            and self._capture_messages
-            and payload.output_messages
-        ):
-            yield (
-                GEN_AI_OUTPUT_MESSAGES,
-                safe_json_dumps(payload.output_messages),
-            )
+        yield from self._model_message_attributes(payload)
 
         yield (
             GEN_AI_OUTPUT_TYPE,

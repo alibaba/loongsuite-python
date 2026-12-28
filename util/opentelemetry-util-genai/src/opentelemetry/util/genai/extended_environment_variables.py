@@ -18,7 +18,8 @@ OTEL_INSTRUMENTATION_GENAI_MESSAGE_CONTENT_MAX_LENGTH = (
 """
 .. envvar:: OTEL_INSTRUMENTATION_GENAI_MESSAGE_CONTENT_MAX_LENGTH
 
-Maximum number of characters per tool call argument or result attribute on spans.
+Maximum characters per span attribute for tool arguments, tool results,
+model input messages, model output messages and system instructions.
 Set to a positive integer or ``unlimited``.
 If unset or empty, existing instrumentation limits apply.
 """

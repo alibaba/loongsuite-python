@@ -13,8 +13,11 @@
 # limitations under the License.
 
 import json
+import os
 import unittest
-from unittest.mock import MagicMock
+from io import StringIO
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
 
 from opentelemetry.instrumentation.dify.handler._plugin_llm_handler import (
     PluginEmbeddingHandler,
@@ -22,6 +25,15 @@ from opentelemetry.instrumentation.dify.handler._plugin_llm_handler import (
     PluginRerankHandler,
 )
 from opentelemetry.instrumentation.dify.semconv import GEN_AI_OUTPUT_MESSAGES
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
+    InMemorySpanExporter,
+)
+from opentelemetry.util.genai import content, utils
+from opentelemetry.util.genai.extended_environment_variables import (
+    OTEL_INSTRUMENTATION_GENAI_MESSAGE_CONTENT_MAX_LENGTH as LENGTH,
+)
 
 
 class TestPluginLLMHandler(unittest.TestCase):
@@ -95,6 +107,26 @@ class TestPluginLLMHandler(unittest.TestCase):
         self.assertIn("gen_ai.request.stop_sequences", attributes)
         self.assertIn("gen_ai.request.tool_calls", attributes)
 
+    @patch.object(content, "get_content_length_limit", return_value=8192)
+    def test_message_limit_preserves_capture_policy(self, _limit):
+        prompt = MagicMock(content="x" * 5000)
+        prompt.role.value = "user"
+        for enabled, expected in (
+            ("true", prompt.content),
+            ("false", "<5000size>"),
+        ):
+            with patch.dict(
+                "os.environ",
+                {
+                    "OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT": enabled
+                },
+            ):
+                attrs, _ = self.handler.extract_input_attributes(
+                    {"prompt_messages": [prompt]}
+                )
+                messages = json.loads(attrs["gen_ai.input.messages"])
+                self.assertEqual(messages[0]["parts"][0]["content"], expected)
+
     def test_get_input_messages_with_tool_messages(self):
         """测试 _get_input_messages 方法，包含工具消息"""
         # 准备测试数据
@@ -110,10 +142,10 @@ class TestPluginLLMHandler(unittest.TestCase):
         kwargs = {"prompt_messages": [mock_message1, mock_message2]}
 
         # 执行测试
-        result = self.handler._get_input_messages(kwargs)
+        attributes, _ = self.handler.extract_input_attributes(kwargs)
 
         # 验证结果
-        messages = json.loads(result)
+        messages = json.loads(attributes["gen_ai.input.messages"])
         self.assertEqual(len(messages), 2)
         self.assertEqual(messages[0]["role"], "user")
         self.assertEqual(messages[0]["parts"][0]["type"], "text")
@@ -122,40 +154,20 @@ class TestPluginLLMHandler(unittest.TestCase):
         self.assertEqual(messages[1]["parts"][0]["id"], "tool_123")
 
     def test_append_chunk_content_within_limit(self):
-        """测试 append_chunk_content 方法，在长度限制内"""
-        # 准备测试数据
-        mock_chunk = MagicMock()
-        mock_chunk.delta.message.content = "test content"
-
-        content = "existing content"
-        last_content_len = len(content)
-
-        # 执行测试
-        new_content, new_len = self.handler.append_chunk_content(
-            mock_chunk, content, last_content_len
-        )
-
-        # 验证结果
-        self.assertEqual(new_content, "existing contenttest content")
-        self.assertEqual(new_len, len("existing contenttest content"))
+        chunk = MagicMock()
+        chunk.delta.message.content = "test content"
+        buffer = StringIO()
+        buffer.write("existing content")
+        self.handler.append_chunk_content(chunk, buffer, None)
+        self.assertEqual(buffer.getvalue(), "existing contenttest content")
 
     def test_append_chunk_content_exceed_limit(self):
-        """测试 append_chunk_content 方法，超过长度限制"""
-        # 准备测试数据
-        mock_chunk = MagicMock()
-        mock_chunk.delta.message.content = "test content"
-
-        content = "existing content"
-        last_content_len = self.handler.MAX_CONTENT_LEN + 100  # 超过限制
-
-        # 执行测试
-        new_content, new_len = self.handler.append_chunk_content(
-            mock_chunk, content, last_content_len
-        )
-
-        # 验证结果
-        self.assertEqual(new_content, "existing content")
-        self.assertEqual(new_len, self.handler.MAX_CONTENT_LEN + 100)
+        chunk = MagicMock()
+        chunk.delta.message.content = "test content"
+        buffer = StringIO()
+        buffer.write("x" * self.handler.MAX_CONTENT_LEN)
+        self.handler.append_chunk_content(chunk, buffer, None)
+        self.assertEqual(buffer.tell(), self.handler.MAX_CONTENT_LEN)
 
     def test_extract_output_attributes_last_chunk(self):
         """测试 extract_output_attributes 方法，最后一个 chunk"""
@@ -234,39 +246,91 @@ class TestPluginLLMHandler(unittest.TestCase):
             output_messages[0]["parts"][1]["name"], "test_function"
         )
 
+    @patch.dict(
+        "os.environ",
+        {"OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT": "true"},
+    )
     def test_call_with_generator_result(self):
-        """测试 __call__ 方法，生成器结果"""
+        exporter = InMemorySpanExporter()
+        provider = TracerProvider(shutdown_on_exit=False)
+        self.addCleanup(provider.shutdown)
+        self.addCleanup(content.get_content_length_limit.cache_clear)
+        provider.add_span_processor(SimpleSpanProcessor(exporter))
+        handler = PluginLLMHandler(provider.get_tracer("test"))
+        chunks = ["a" * 49000, "b" * 2000, "c" * 500]
+        full = "".join(chunks)
 
-        # 准备测试数据
-        def mock_generator():
-            for i in range(3):
-                mock_chunk = MagicMock()
-                mock_chunk.model = "test_model"
-                mock_chunk.delta.message.content = f"chunk_{i}"
-                if i == 2:  # 最后一个 chunk
-                    mock_chunk.delta.finish_reason = "stop"
-                    mock_chunk.delta.usage.prompt_tokens = 10
-                    mock_chunk.delta.usage.completion_tokens = 20
-                    mock_chunk.delta.usage.total_tokens = 30
-                yield mock_chunk
+        def stream(**kwargs):
+            for text in chunks:
+                message = SimpleNamespace(content=text)
+                yield SimpleNamespace(delta=SimpleNamespace(message=message))
 
-        wrapped_func = MagicMock()
-        wrapped_func.return_value = mock_generator()
-        instance = None
-        args = ()
-        kwargs = {
-            "provider": "test_provider",
-            "model": "test_model",
-            "prompt_messages": ["test message"],
-        }
+        def capture(limit):
+            if limit is None:
+                os.environ.pop(LENGTH, None)
+            else:
+                os.environ[LENGTH] = limit
+            content.get_content_length_limit.cache_clear()
+            exporter.clear()
+            result = handler(
+                stream, None, (), {"model": "test", "provider": "test"}
+            )
+            self.assertEqual([c.delta.message.content for c in result], chunks)
+            (span,) = exporter.get_finished_spans()
+            return span.attributes
 
-        # 执行测试
-        result = list(self.handler(wrapped_func, instance, args, kwargs))
+        for limit in (None, "60000", "unlimited"):
+            attrs = capture(limit)
+            message = json.loads(attrs[GEN_AI_OUTPUT_MESSAGES])[0]
+            expected = full if limit else full[:4096] + "..."
+            self.assertEqual(message["parts"][0]["content"], expected)
+            self.assertNotIn("loongsuite.output.messages.limit_action", attrs)
+            self.assertNotIn(
+                "loongsuite.output.messages.original_length", attrs
+            )
+            self.assertEqual(attrs["output.value"], chunks[0] + chunks[2])
 
-        # 验证结果
-        self.assertEqual(len(result), 3)
-        self.mock_span.set_attributes.assert_called()
-        self.mock_span.end.assert_called()
+        # Escapes after the cutoff still count towards the original JSON length.
+        chunks.append('"\n')
+        full = "".join(chunks)
+        attrs = capture("50000")
+        self.assertEqual(
+            attrs["output.value"], chunks[0] + chunks[2] + chunks[3]
+        )
+        value = attrs[GEN_AI_OUTPUT_MESSAGES]
+        self.assertEqual(len(value), 50000)
+        self.assertEqual(
+            attrs["loongsuite.output.messages.limit_action"], "truncated"
+        )
+        messages = json.loads(value)
+        part = messages[0]["parts"][0]
+        self.assertTrue(part["content"].startswith(chunks[0] + "b"))
+        self.assertTrue(full.startswith(part["content"]))
+        part["content"] = full
+        self.assertEqual(
+            attrs["loongsuite.output.messages.original_length"],
+            len(utils.gen_ai_json_dumps(messages)),
+        )
+
+        chunks = ["x" * 10000] * 100
+        for limit in ("4096", "60000", "unlimited"):
+            with self.subTest(limit=limit):
+                attrs = capture(limit)
+                self.assertEqual(attrs["output.value"], "x" * 50000)
+                value = attrs[GEN_AI_OUTPUT_MESSAGES]
+                if limit == "unlimited":
+                    message = json.loads(value)[0]
+                    self.assertEqual(
+                        message["parts"][0]["content"], "".join(chunks)
+                    )
+                else:
+                    self.assertEqual(len(value), int(limit))
+
+        chunks = ["x" * 50001]
+        attrs = capture("unlimited")
+        self.assertNotIn("output.value", attrs)
+        message = json.loads(attrs[GEN_AI_OUTPUT_MESSAGES])[0]
+        self.assertEqual(message["parts"][0]["content"], chunks[0])
 
 
 class TestPluginEmbeddingHandler(unittest.TestCase):

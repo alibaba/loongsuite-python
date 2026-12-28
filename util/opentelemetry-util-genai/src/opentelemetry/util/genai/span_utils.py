@@ -15,7 +15,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict
-from typing import Any
+from typing import Any, Callable, Sequence
 
 from opentelemetry.context import get_current
 from opentelemetry.semconv._incubating.attributes import (
@@ -30,6 +30,7 @@ from opentelemetry.trace import (
 )
 from opentelemetry.trace.propagation import set_span_in_context
 from opentelemetry.trace.status import Status, StatusCode
+from opentelemetry.util.genai import content
 from opentelemetry.util.genai._logs_compat import (  # LoongSuite Extension
     Logger,
     LogRecord,
@@ -106,6 +107,8 @@ def _get_llm_messages_attributes_for_span(
     input_messages: list[InputMessage],
     output_messages: list[OutputMessage],
     system_instruction: list[MessagePart] | None = None,
+    *,
+    overrides: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Get message attributes formatted for span (JSON string format).
 
@@ -117,30 +120,27 @@ def _get_llm_messages_attributes_for_span(
     ):
         return {}
 
-    optional_attrs = (
-        (
-            GenAI.GEN_AI_INPUT_MESSAGES,
-            gen_ai_json_dumps([asdict(m) for m in input_messages])
-            if input_messages
-            else None,
-        ),
-        (
-            GenAI.GEN_AI_OUTPUT_MESSAGES,
-            gen_ai_json_dumps(
-                [_output_message_dict(m) for m in output_messages]
-            )
-            if output_messages
-            else None,
-        ),
-        (
-            GenAI.GEN_AI_SYSTEM_INSTRUCTIONS,
-            gen_ai_json_dumps([asdict(p) for p in system_instruction])
-            if system_instruction
-            else None,
-        ),
-    )
-
-    return {key: value for key, value in optional_attrs if value is not None}
+    attributes: dict[str, Any] = {}
+    fields: list[
+        tuple[str, Sequence[Any] | None, Callable[[Any], dict[str, Any]]]
+    ] = [
+        (GenAI.GEN_AI_INPUT_MESSAGES, input_messages, asdict),
+        (GenAI.GEN_AI_OUTPUT_MESSAGES, output_messages, _output_message_dict),
+        (GenAI.GEN_AI_SYSTEM_INSTRUCTIONS, system_instruction, asdict),
+    ]
+    for key, messages, convert in fields:
+        if overrides is not None and key in overrides:
+            attributes.update(content.content_attributes(key, overrides[key]))
+        elif messages:
+            if overrides is None:
+                attributes[key] = gen_ai_json_dumps(
+                    [convert(m) for m in messages]
+                )
+            else:
+                attributes.update(
+                    content.message_attributes(key, messages, convert=convert)
+                )
+    return attributes
 
 
 def _get_llm_messages_attributes_for_event(
@@ -309,17 +309,26 @@ def _apply_llm_finish_attributes(
     attributes.update(_get_llm_common_attributes(invocation))
     attributes.update(_get_llm_request_attributes(invocation))
     attributes.update(_get_llm_response_attributes(invocation))
+    custom = invocation.attributes
+    overrides = None
+    if content.get_content_length_limit() is not None:
+        # Resolve model overrides before capture. Agent and entry spans share
+        # the message serializer but retain their own capture policies.
+        overrides = {k: custom[k] for k in content.MESSAGE_KEYS if k in custom}
+        if overrides:
+            custom = {k: v for k, v in custom.items() if k not in overrides}
     attributes.update(
         _get_llm_messages_attributes_for_span(
             invocation.input_messages,
             invocation.output_messages,
             invocation.system_instruction,
+            overrides=overrides,
         )
     )
     attributes.update(
         _get_tool_definitions_for_span(invocation.tool_definitions)
     )  # LoongSuite Extension
-    attributes.update(invocation.attributes)
+    attributes.update(custom)
 
     # Set all attributes on the span
     if attributes:

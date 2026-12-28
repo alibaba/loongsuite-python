@@ -43,7 +43,10 @@ from opentelemetry.trace import (
     Tracer,
     set_span_in_context,
 )
-from opentelemetry.util.genai.content import set_content_attribute
+from opentelemetry.util.genai.content import (
+    message_attributes,
+    set_content_attribute,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -385,14 +388,20 @@ class OTelTracingProcessor(TracingProcessor):
             self._set_model_config(span, data.model_config)
         if self._capture_content:
             if data.input:
-                span.set_attribute(
-                    "gen_ai.input.messages",
-                    _safe_json(list(data.input)),
+                span.set_attributes(
+                    message_attributes(
+                        "gen_ai.input.messages",
+                        list(data.input),
+                        dumps=_safe_json,
+                    )
                 )
             if data.output:
-                span.set_attribute(
-                    "gen_ai.output.messages",
-                    _safe_json(list(data.output)),
+                span.set_attributes(
+                    message_attributes(
+                        "gen_ai.output.messages",
+                        list(data.output),
+                        dumps=_safe_json,
+                    )
                 )
 
     def _apply_response_end(
@@ -418,9 +427,10 @@ class OTelTracingProcessor(TracingProcessor):
                     usage.output_tokens,
                 )
         if self._capture_content and data.input:
-            span.set_attribute(
-                "gen_ai.input.messages",
-                _safe_json(data.input),
+            span.set_attributes(
+                message_attributes(
+                    "gen_ai.input.messages", data.input, dumps=_safe_json
+                )
             )
 
     def _apply_function_end(
