@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Preserve the finish reason from LangChain response metadata when a
+  generation omits it, including the last chunk of a chat stream.
 - Preserve zero, `False`, and empty collections in tool span results
   ([#307](https://github.com/alibaba/loongsuite-python/issues/307)).
 - Recover the response model from generation message metadata when LangChain

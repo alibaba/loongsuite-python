@@ -14,6 +14,7 @@
 
 """Tests for LLM span creation and attributes."""
 
+import asyncio
 import json
 from typing import Any, List, Optional
 
@@ -106,6 +107,30 @@ def _find_chat_spans(span_exporter):
 
 
 class TestLLMSpanCreation:
+    def test_async_stream_finish_reason(self, instrument, span_exporter):
+        class StreamingModel(FakeChatModel):
+            async def _astream(self, messages, **kwargs):
+                yield ChatGenerationChunk(message=AIMessageChunk(content="a"))
+                yield ChatGenerationChunk(
+                    message=AIMessageChunk(
+                        content="b",
+                        response_metadata={"finish_reason": "length"},
+                    )
+                )
+
+        async def consume():
+            return [chunk async for chunk in StreamingModel().astream("Hi")]
+
+        chunks = asyncio.run(consume())
+        assert "".join(chunk.content for chunk in chunks) == "ab"
+        (span,) = _find_chat_spans(span_exporter)
+        attrs = span.attributes
+        assert list(attrs[GenAIAttributes.GEN_AI_RESPONSE_FINISH_REASONS]) == [
+            "length"
+        ]
+        messages = json.loads(attrs[GenAIAttributes.GEN_AI_OUTPUT_MESSAGES])
+        assert messages[0]["finish_reason"] == "length"
+
     @pytest.mark.parametrize("served", ["served-model", None])
     def test_streamed_response_model(self, instrument, span_exporter, served):
         class StreamingModel(FakeChatModel):

@@ -663,6 +663,39 @@ class TestExtractTokenUsage:
 
 
 class TestExtractFinishReasons:
+    @pytest.mark.parametrize(
+        "message",
+        [
+            AIMessageChunk(
+                content="x", response_metadata={"finish_reason": "length"}
+            ),
+            {"response_metadata": {"finish_reason": "length"}},
+            {"kwargs": {"response_metadata": {"finish_reason": "length"}}},
+        ],
+    )
+    def test_message_fallback_per_generation(self, message):
+        generations = [
+            {
+                "text": "a",
+                "generation_info": {"finish_reason": "stop"},
+                "message": message,
+            },
+            {"text": "b", "message": message},
+        ]
+        run = _FakeRun(outputs={"generations": [generations]})
+        assert _extract_finish_reasons(run) == ["stop", "length"]
+        outputs = _extract_llm_output_messages(run)
+        assert [m.finish_reason for m in outputs] == ["stop", "length"]
+
+    @pytest.mark.parametrize(
+        "metadata", [None, "invalid", {"finish_reason": " "}]
+    )
+    def test_no_usable_reason(self, metadata):
+        gen = {"text": "x", "message": {"response_metadata": metadata}}
+        run = _FakeRun(outputs={"generations": [[gen]]})
+        assert _extract_finish_reasons(run) is None
+        assert _extract_llm_output_messages(run)[0].finish_reason == "stop"
+
     def test_basic(self):
         run = _FakeRun(
             outputs={

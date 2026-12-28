@@ -281,6 +281,29 @@ def _extract_llm_input_messages(run: Any) -> list[InputMessage]:
     return messages
 
 
+def _message_response_metadata(message: Any) -> dict[str, Any]:
+    if isinstance(message, dict):
+        # model_dump() stores fields directly, dumpd() under kwargs.
+        metadata = message.get("response_metadata")
+        kwargs = message.get("kwargs")
+        if not metadata and isinstance(kwargs, dict):
+            metadata = kwargs.get("response_metadata")
+    else:
+        metadata = getattr(message, "response_metadata", None)
+    return metadata if isinstance(metadata, dict) else {}
+
+
+def _generation_finish_reason(generation: dict[str, Any]) -> str | None:
+    info = generation.get("generation_info")
+    if isinstance(info, dict):
+        reason = info.get("finish_reason")
+        if isinstance(reason, str) and reason.strip():
+            return reason
+    metadata = _message_response_metadata(generation.get("message"))
+    reason = metadata.get("finish_reason")
+    return reason if isinstance(reason, str) and reason.strip() else None
+
+
 def _extract_llm_output_messages(run: Any) -> list[OutputMessage]:
     """Extract output messages from a completed Run."""
     outputs = getattr(run, "outputs", None) or {}
@@ -314,15 +337,12 @@ def _extract_llm_output_messages(run: Any) -> list[OutputMessage]:
                         )
                     )
 
-            finish_reason = (gen.get("generation_info") or {}).get(
-                "finish_reason", "stop"
-            )
             if parts:
                 result.append(
                     OutputMessage(
                         role="assistant",
                         parts=parts,
-                        finish_reason=finish_reason or "stop",
+                        finish_reason=_generation_finish_reason(gen) or "stop",
                     )
                 )
     return result
@@ -425,8 +445,7 @@ def _extract_finish_reasons(run: Any) -> list[str] | None:
         for gen in gen_list:
             if not isinstance(gen, dict):
                 continue
-            info = gen.get("generation_info") or {}
-            reason = info.get("finish_reason")
+            reason = _generation_finish_reason(gen)
             if reason:
                 reasons.append(reason)
     return reasons or None
@@ -460,15 +479,7 @@ def _extract_response_model(run: Any) -> str | None:
         for generation in group:
             if not isinstance(generation, dict):
                 continue
-            message = generation.get("message")
-            if isinstance(message, dict):
-                # model_dump() stores metadata directly, dumpd() under kwargs.
-                metadata = message.get("response_metadata")
-                kwargs = message.get("kwargs")
-                if not metadata and isinstance(kwargs, dict):
-                    metadata = kwargs.get("response_metadata")
-            else:
-                metadata = getattr(message, "response_metadata", None)
+            metadata = _message_response_metadata(generation.get("message"))
             model = _response_model_from_metadata(metadata)
             if model is None:
                 continue
