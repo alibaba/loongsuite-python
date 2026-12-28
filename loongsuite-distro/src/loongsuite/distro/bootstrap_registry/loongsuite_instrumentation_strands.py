@@ -22,7 +22,7 @@
 REGISTRY = {
     "source": "loongsuite",
     "package": "loongsuite-instrumentation-strands",
-    "instrumentation": "loongsuite-instrumentation-strands==0.9.0.dev",
+    "instrumentation": "loongsuite-instrumentation-strands==0.10.0.dev",
     "libraries": [
         "strands-agents >= 1.50.2, < 2.0.0",
     ],
