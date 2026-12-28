@@ -21,7 +21,6 @@ from __future__ import annotations
 
 from typing import Any
 
-from opentelemetry._logs import Logger, LogRecord
 from opentelemetry.context import get_current
 from opentelemetry.semconv._incubating.attributes import (
     gen_ai_attributes as GenAI,
@@ -34,6 +33,7 @@ from opentelemetry.semconv.attributes import (
 )
 from opentelemetry.trace import Span
 from opentelemetry.trace.propagation import set_span_in_context
+from opentelemetry.util.genai._logs_compat import Logger, LogRecord
 from opentelemetry.util.genai.extended_memory.memory_types import (
     MemoryInvocation,
 )

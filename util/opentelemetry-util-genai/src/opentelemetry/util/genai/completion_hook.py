@@ -27,12 +27,14 @@ import logging
 from os import environ
 from typing import Any, Protocol, cast, runtime_checkable
 
-from opentelemetry._logs import LogRecord
 from opentelemetry.trace import Span
 from opentelemetry.util._importlib_metadata import (
     entry_points,  # pyright: ignore[reportUnknownVariableType]
 )
 from opentelemetry.util.genai import types
+from opentelemetry.util.genai._logs_compat import (  # LoongSuite Extension
+    LogRecord,
+)
 from opentelemetry.util.genai.environment_variables import (
     OTEL_INSTRUMENTATION_GENAI_COMPLETION_HOOK,
 )

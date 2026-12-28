@@ -40,13 +40,15 @@ import fsspec
 # LoongSuite Extension: For Python 3.8 Compatibility
 from typing_extensions import TypeAlias
 
-from opentelemetry._logs import LogRecord
 from opentelemetry.semconv._incubating.attributes import gen_ai_attributes
 from opentelemetry.trace import Span
 
 # LoongSuite Extension: For Python 3.8 Compatibility
 from opentelemetry.util.genai import compatible_hashlib as hashlib
 from opentelemetry.util.genai import types
+from opentelemetry.util.genai._logs_compat import (  # LoongSuite Extension
+    LogRecord,
+)
 from opentelemetry.util.genai.completion_hook import CompletionHook
 from opentelemetry.util.genai.utils import gen_ai_json_dump
 
