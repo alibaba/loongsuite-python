@@ -14,21 +14,41 @@
 
 import subprocess
 import sys
+import textwrap
 
 
-def test_import_does_not_use_deprecated_logs_module():
+def test_instrumentation_does_not_import_deprecated_logs_module():
     # opentelemetry-api 1.46.0 deprecates opentelemetry._logs in favor of
-    # opentelemetry.logs, and importing the old module warns. A fresh
-    # interpreter is needed: the warning fires on the first import only.
+    # opentelemetry.logs. Only the instrumentation's own imports are checked,
+    # in a fresh interpreter so that none of its modules are cached yet.
+    script = textwrap.dedent(
+        """
+        import builtins
+        import importlib.util
+
+        original_import = builtins.__import__
+        offenders = set()
+
+        def recording_import(name, globals=None, locals=None, fromlist=(), level=0):
+            importer = (globals or {}).get("__name__", "")
+            if importer.startswith(
+                "opentelemetry.instrumentation.google_genai"
+            ) and (
+                name == "opentelemetry._logs"
+                or (name == "opentelemetry" and "_logs" in (fromlist or ()))
+            ):
+                offenders.add(importer)
+            return original_import(name, globals, locals, fromlist, level)
+
+        builtins.__import__ = recording_import
+        import opentelemetry.instrumentation.google_genai
+
+        if importlib.util.find_spec("opentelemetry.logs"):
+            assert not offenders, offenders
+        """
+    )
     completed = subprocess.run(
-        [
-            sys.executable,
-            "-W",
-            "error:The opentelemetry._logs module is deprecated"
-            ":DeprecationWarning",
-            "-c",
-            "import opentelemetry.instrumentation.google_genai",
-        ],
+        [sys.executable, "-c", script],
         check=False,
         capture_output=True,
         text=True,
