@@ -288,13 +288,15 @@ class TestPluginLLMHandler(unittest.TestCase):
             self.assertNotIn(
                 "loongsuite.output.messages.original_length", attrs
             )
-            if limit is None:
-                self.assertEqual(attrs["output.value"], chunks[0] + chunks[2])
+            self.assertEqual(attrs["output.value"], chunks[0] + chunks[2])
 
         # Escapes after the cutoff still count towards the original JSON length.
         chunks.append('"\n')
         full = "".join(chunks)
         attrs = capture("50000")
+        self.assertEqual(
+            attrs["output.value"], chunks[0] + chunks[2] + chunks[3]
+        )
         value = attrs[GEN_AI_OUTPUT_MESSAGES]
         self.assertEqual(len(value), 50000)
         self.assertEqual(
@@ -309,6 +311,26 @@ class TestPluginLLMHandler(unittest.TestCase):
             attrs["loongsuite.output.messages.original_length"],
             len(utils.gen_ai_json_dumps(messages)),
         )
+
+        chunks = ["x" * 10000] * 100
+        for limit in ("4096", "60000", "unlimited"):
+            with self.subTest(limit=limit):
+                attrs = capture(limit)
+                self.assertEqual(attrs["output.value"], "x" * 50000)
+                value = attrs[GEN_AI_OUTPUT_MESSAGES]
+                if limit == "unlimited":
+                    message = json.loads(value)[0]
+                    self.assertEqual(
+                        message["parts"][0]["content"], "".join(chunks)
+                    )
+                else:
+                    self.assertEqual(len(value), int(limit))
+
+        chunks = ["x" * 50001]
+        attrs = capture("unlimited")
+        self.assertNotIn("output.value", attrs)
+        message = json.loads(attrs[GEN_AI_OUTPUT_MESSAGES])[0]
+        self.assertEqual(message["parts"][0]["content"], chunks[0])
 
 
 class TestPluginEmbeddingHandler(unittest.TestCase):

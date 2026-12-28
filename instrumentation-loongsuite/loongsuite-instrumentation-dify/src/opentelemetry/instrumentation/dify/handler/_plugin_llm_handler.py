@@ -39,6 +39,12 @@ from opentelemetry.util.genai import content as genai_content
 logger = getLogger(__name__)
 
 
+def _finish_buffer(buffer: StringIO) -> str:
+    """Release the stream buffer before encoding the messages."""
+    with buffer:
+        return buffer.getvalue()
+
+
 class PluginLLMHandler(LLMBaseWrapper):
     # 最大内容长度限制
     MAX_CONTENT_LEN = 50000
@@ -152,31 +158,52 @@ class PluginLLMHandler(LLMBaseWrapper):
         return input_messages
 
     def append_chunk_content(
-        self, chunk: Any, content: StringIO, limit: Optional[int]
-    ) -> int:
-        """Buffer a contiguous prefix and count escaped characters left out."""
+        self,
+        chunk: Any,
+        content: StringIO,
+        limit: Optional[int],
+        legacy: Optional[StringIO] = None,
+    ) -> Tuple[Optional[StringIO], int]:
+        """Share the prefix until the two fields need different chunks."""
         size = content.tell()
         if limit is None and size >= self.MAX_CONTENT_LEN:
-            return 0
+            return legacy, 0
         delta = getattr(chunk, "delta", None)
         message = delta and getattr(delta, "message", None)
         value = message and getattr(message, "content", None)
         if not value:
-            return 0
+            return legacy, 0
         text = str(value)
+        end = size + len(text)
         if limit is None:
-            # Preserve the legacy whole-chunk cutoff when no limit is configured.
-            if size + len(text) > self.MAX_CONTENT_LEN:
-                return 0
-        elif limit and size + len(text) > limit:
+            if end <= self.MAX_CONTENT_LEN:
+                content.write(text)
+            return legacy, 0
+
+        # output.value skips whole chunks that do not fit, even mid-stream.
+        if legacy is None and (
+            end > self.MAX_CONTENT_LEN or (limit and end > limit)
+        ):
+            legacy = StringIO()
+            legacy.write(content.getvalue())
+        if (
+            legacy is not None
+            and legacy.tell() + len(text) <= self.MAX_CONTENT_LEN
+        ):
+            legacy.write(text)
+        if limit and end > limit:
             room = limit - size
             content.write(text[:room])
-            return genai_content.escaped_length(text, room)
+            return legacy, genai_content.escaped_length(text, room)
         content.write(text)
-        return 0
+        return legacy, 0
 
     def extract_output_attributes(
-        self, chunk: Any, content: str, is_last_chunk: bool = False
+        self,
+        chunk: Any,
+        content: str,
+        is_last_chunk: bool = False,
+        legacy_content: Optional[str] = None,
     ) -> Tuple[Dict[str, Any], int, int]:
         try:
             attributes = {}
@@ -187,9 +214,11 @@ class PluginLLMHandler(LLMBaseWrapper):
 
             # 只在最后一个 chunk 中获取完整的响应信息
             if is_last_chunk:
-                # 设置累积的 content
+                if legacy_content is None:
+                    legacy_content = content
+                if legacy_content:
+                    set_dict_value(attributes, "output.value", legacy_content)
                 if content:
-                    set_dict_value(attributes, "output.value", content)
                     output_message["parts"].append(
                         {
                             "type": "text",
@@ -310,6 +339,7 @@ class PluginLLMHandler(LLMBaseWrapper):
                     if is_capture_content_enabled()
                     else None
                 )
+                legacy = None
                 omitted = 0
                 is_first_chunk = True
                 last_chunk = None
@@ -318,9 +348,10 @@ class PluginLLMHandler(LLMBaseWrapper):
                     yield chunk
                     last_chunk = chunk
                     try:
-                        omitted += self.append_chunk_content(
-                            chunk, content, limit
+                        legacy, skipped = self.append_chunk_content(
+                            chunk, content, limit, legacy
                         )
+                        omitted += skipped
                     except Exception:
                         logger.debug(
                             "Failed to collect chunk content", exc_info=True
@@ -335,8 +366,11 @@ class PluginLLMHandler(LLMBaseWrapper):
                         output_attributes, input_tokens, output_tokens = (
                             self.extract_output_attributes(
                                 last_chunk,
-                                content.getvalue(),
+                                _finish_buffer(content),
                                 is_last_chunk=True,
+                                legacy_content=_finish_buffer(legacy)
+                                if legacy is not None
+                                else None,
                             )
                         )
                         length_key = (
