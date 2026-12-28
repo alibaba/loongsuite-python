@@ -42,9 +42,6 @@ class _FakeChatModelWithTools(BaseChatModel):
     responses: List[AIMessage]
     _call_count: int = 0
 
-    class Config:
-        arbitrary_types_allowed = True
-
     @property
     def _llm_type(self) -> str:
         return "fake-tool-calling"

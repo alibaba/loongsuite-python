@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Do not persist LangChain default recursion_limit=25 into call config during
   metadata injection; fallback to graph-configured recursion limit if not
   specified by caller.
+- Test the latest LangGraph releases in the `latest` test environment. Its
+  `langchain_core<1.0.0` pin held LangGraph and langgraph-prebuilt at 1.0.1.
+  The tests no longer use a class-based Pydantic `Config` or
+  `InMemoryLogExporter`, both deprecated, and they filter the deprecation
+  warning of `create_react_agent`, which they call on purpose.
 
 ### Added
 
