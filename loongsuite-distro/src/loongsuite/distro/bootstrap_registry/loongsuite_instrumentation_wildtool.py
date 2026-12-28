@@ -22,7 +22,7 @@
 REGISTRY = {
     "source": "loongsuite",
     "package": "loongsuite-instrumentation-wildtool",
-    "instrumentation": "loongsuite-instrumentation-wildtool==0.7.0.dev",
+    "instrumentation": "loongsuite-instrumentation-wildtool==0.10.0.dev",
     "libraries": [
         "openai >= 1.0.0",
     ],

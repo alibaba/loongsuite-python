@@ -69,7 +69,6 @@ from typing import Iterator, Optional, Union
 
 from opentelemetry import baggage
 from opentelemetry import context as otel_context
-from opentelemetry._logs import LoggerProvider
 from opentelemetry.context import Context
 from opentelemetry.metrics import MeterProvider, get_meter
 from opentelemetry.semconv._incubating.attributes import (
@@ -81,6 +80,7 @@ from opentelemetry.trace import (
     TracerProvider,
     set_span_in_context,
 )
+from opentelemetry.util.genai._logs_compat import LoggerProvider
 from opentelemetry.util.genai._multimodal_processing import (
     MultimodalProcessingMixin,
 )

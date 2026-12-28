@@ -51,8 +51,8 @@ from typing import (
     cast,
 )
 
-from opentelemetry._logs import Logger as OtelLogger
 from opentelemetry.trace import Span
+from opentelemetry.util.genai._logs_compat import Logger as OtelLogger
 from opentelemetry.util.genai.extended_semconv import (
     gen_ai_extended_attributes as GenAIEx,
 )

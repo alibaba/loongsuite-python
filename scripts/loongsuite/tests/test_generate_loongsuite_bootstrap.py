@@ -15,8 +15,11 @@
 from __future__ import annotations
 
 import importlib.util
+import os
 import sys
 from pathlib import Path
+
+import pytest
 
 SCRIPT_PATH = Path(__file__).parents[1] / "generate_loongsuite_bootstrap.py"
 SPEC = importlib.util.spec_from_file_location(
@@ -170,3 +173,70 @@ def test_registry_loader_builds_bootstrap_gen_compatible_lists(tmp_path):
     assert registry.default_instrumentations == [
         "loongsuite-instrumentation-dashscope==0.1.0"
     ]
+
+
+def _scan_only(monkeypatch, tmp_path, name, hatch, pyproject=""):
+    """Make get_instrumentation_packages() scan one LoongSuite package."""
+    fake_hatch = tmp_path / "bin" / "hatch"
+    fake_hatch.parent.mkdir()
+    fake_hatch.write_text(f"#!/bin/sh\n{hatch}\n", encoding="utf-8")
+    fake_hatch.chmod(0o755)
+    monkeypatch.setenv(
+        "PATH", f"{fake_hatch.parent}{os.pathsep}{os.environ['PATH']}"
+    )
+    package_path = tmp_path / "instrumentation-loongsuite" / name
+    package_path.mkdir(parents=True)
+    (package_path / "pyproject.toml").write_text(
+        f'[project]\nname = "{name}"\n{pyproject}',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(generate, "root_path", tmp_path)
+    monkeypatch.setattr(
+        generate,
+        "_load_upstream_bootstrap_context",
+        lambda: ({}, [], lambda independent_packages: []),
+    )
+
+
+def test_package_scan_fails_when_hatch_version_fails(monkeypatch, tmp_path):
+    # Leaving the package out would remove its registry fragment.
+    _scan_only(
+        monkeypatch,
+        tmp_path,
+        "loongsuite-instrumentation-crewai",
+        hatch="echo 'no version found' >&2\nexit 1",
+    )
+
+    with pytest.raises(
+        RuntimeError,
+        match=(
+            "could not get hatch version from "
+            "loongsuite-instrumentation-crewai: no version found"
+        ),
+    ):
+        generate.get_instrumentation_packages()
+
+
+def test_package_scan_reads_bootstrap_libraries(monkeypatch, tmp_path):
+    # A package without an instruments extra is installed by default,
+    # unless it names the libraries that --auto-detect looks for.
+    _scan_only(
+        monkeypatch,
+        tmp_path,
+        "loongsuite-instrumentation-deerflow",
+        hatch="echo 0.1.0.dev",
+        pyproject=(
+            "[tool.loongsuite.bootstrap]\n"
+            'libraries = ["deerflow-harness >= 2.0.0.dev0, < 3"]\n'
+        ),
+    )
+
+    (package,) = generate.get_instrumentation_packages()
+
+    assert generate._registry_entry(package) == {
+        "source": "loongsuite",
+        "package": "loongsuite-instrumentation-deerflow",
+        "instrumentation": "loongsuite-instrumentation-deerflow==0.1.0.dev",
+        "libraries": ["deerflow-harness >= 2.0.0.dev0, < 3"],
+        "default": False,
+    }

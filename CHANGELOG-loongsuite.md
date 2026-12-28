@@ -19,10 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   require Python < 3.14, and the LangChain tests use `langchain` 0.3, whose
   `langchain.chains` does not import on Python 3.14.
 - Test LoongSuite instrumentation packages and `loongsuite-distro` on Python
-  3.15 and add the Python 3.15 classifier. LiteLLM, Google ADK (whose tests
-  install `litellm`) and Vita stay on Python 3.14 and older: `litellm` requires
-  Python < 3.15, its older releases need `fastuuid`, which has no Python 3.15
-  wheels and does not build there, and `vita` has no Python 3.15 wheels.
+  3.15 and add the Python 3.15 classifier. Vita stays on Python 3.14 and older:
+  `vita` has no Python 3.15 wheels.
 
 ### Changed
 
@@ -34,6 +32,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Restore AgentScope and Anthropic CI coverage with newer OpenTelemetry and
   Anthropic SDKs. Run DeerFlow lint without fetching its test dependencies.
+- Regenerate the `loongsuite-distro` bootstrap registry, which pinned
+  LoongSuite instrumentations to old development versions and lacked DeerFlow,
+  OpenAI Agents and SWE-agent, and check in CI that the generated files are up
+  to date. The generator now stops with an error when it cannot read the
+  version of a LoongSuite instrumentation, instead of leaving it out of the
+  registry. `loongsuite-bootstrap --auto-detect` installs the DeerFlow
+  instrumentation only when DeerFlow 2.x (`deerflow-harness`) is installed.
 
 ## Version 0.9.0 (2026-09-07)
 

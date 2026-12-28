@@ -22,7 +22,7 @@
 REGISTRY = {
     "source": "loongsuite",
     "package": "loongsuite-instrumentation-google-genai",
-    "instrumentation": "loongsuite-instrumentation-google-genai==0.8.0.dev",
+    "instrumentation": "loongsuite-instrumentation-google-genai==0.10.0.dev",
     "libraries": [
         "google-genai >= 1.32.0, < 3",
     ],

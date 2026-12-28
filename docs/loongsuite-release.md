@@ -441,7 +441,7 @@ Dry Run 模式**不会**创建分支、归档 changelog、提交代码或创建 
 5. 归档 changelog（将 `Unreleased` 替换为 `Version X.Y.Z (YYYY-MM-DD)`）
 6. 提交并推送 release 分支
 7. 创建 GitHub Release
-8. 创建 post-release PR 到 main（归档 changelog + 升级模块版本为下一个 `.dev`）
+8. 创建 post-release PR 到 main（归档 changelog + 升级模块版本为下一个 `.dev` + 重新生成 bootstrap 注册表）
 
 #### 方式 1: 本地执行（推荐）
 
@@ -508,10 +508,11 @@ git push origin v0.1.0
 
 ### 5.4 Post-Release PR
 
-发布完成后，脚本会自动创建一个 PR 到 `main` 分支，完成两件事：
+发布完成后，脚本会自动创建一个 PR 到 `main` 分支，完成三件事：
 
 1. **归档 Changelog**：将各 changelog 文件中的 `Unreleased` 部分标记为已发布的版本号和日期
 2. **升级模块版本**：将 `instrumentation-loongsuite/` 下所有模块的 `version.py` 以及 `loongsuite-distro/src/loongsuite/distro/version.py` 升级为下一个开发版本
+3. **重新生成 bootstrap 注册表**：运行 `tox -c tox-loongsuite.ini -e generate-loongsuite` 中的生成脚本，使 `loongsuite-distro` 的 bootstrap 注册表使用新的开发版本
 
 **版本升级规则：** 发布 `0.1.0` → 模块版本改为 `0.2.0.dev`（minor 版本 +1，后缀 `.dev`）
 
@@ -519,6 +520,7 @@ git push origin v0.1.0
 - `CHANGELOG-loongsuite.md`、`util/opentelemetry-util-genai/CHANGELOG-loongsuite.md`、`instrumentation-loongsuite/*/CHANGELOG.md`
 - `instrumentation-loongsuite/*/src/**/version.py`
 - `loongsuite-distro/src/loongsuite/distro/version.py`
+- `loongsuite-distro/src/loongsuite/distro/bootstrap_registry/*.py`、`instrumentation-loongsuite/README.md`
 
 **本地执行时**，脚本通过 `gh pr create` 自动创建 PR（需要 `gh` CLI）。  
 **CI 执行时**，`post-release-pr` job 独立完成 PR 创建。

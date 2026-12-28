@@ -34,6 +34,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the caller. For example, a tool argument that JSON cannot encode, such as a
   `datetime.date`, left the TOOL span unfinished and current, so later spans
   became its children.
+- Import the logs API from `opentelemetry.logs` when opentelemetry-api
+  provides it (1.46.0 and later), and from `opentelemetry._logs` otherwise.
+  Since 1.46.0, importing `opentelemetry._logs` emits a `DeprecationWarning`,
+  and a future release will remove that module.
 
 ## Version 0.9.0 (2026-09-07)
 

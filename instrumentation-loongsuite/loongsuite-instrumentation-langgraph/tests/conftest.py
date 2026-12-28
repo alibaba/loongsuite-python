@@ -22,10 +22,7 @@ from opentelemetry._logs import set_logger_provider
 from opentelemetry.instrumentation.langchain import LangChainInstrumentor
 from opentelemetry.instrumentation.langgraph import LangGraphInstrumentor
 from opentelemetry.sdk._logs import LoggerProvider
-from opentelemetry.sdk._logs.export import (
-    InMemoryLogExporter,
-    SimpleLogRecordProcessor,
-)
+from opentelemetry.sdk._logs.export import SimpleLogRecordProcessor
 from opentelemetry.sdk.metrics import MeterProvider
 from opentelemetry.sdk.metrics.export import InMemoryMetricReader
 from opentelemetry.sdk.trace import TracerProvider
@@ -37,9 +34,32 @@ from opentelemetry.util.genai.environment_variables import (
     OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT,
 )
 
+try:
+    from opentelemetry.sdk._logs.export import InMemoryLogRecordExporter
+except ImportError:
+    # The oldest test environment uses OpenTelemetry SDK 1.37.
+    from opentelemetry.sdk._logs.export import (
+        InMemoryLogExporter as InMemoryLogRecordExporter,
+    )
+
 
 def pytest_configure(config: pytest.Config):
     os.environ["OTEL_SEMCONV_STABILITY_OPT_IN"] = "gen_ai_latest_experimental"
+    # LangGraph 1.0 deprecates create_react_agent in favor of
+    # langchain.agents.create_agent, which the LangChain instrumentation
+    # covers. The LangGraph instrumentation still patches
+    # create_react_agent, and these tests call it on purpose.
+    config.addinivalue_line(
+        "filterwarnings",
+        "ignore:create_react_agent has been moved:DeprecationWarning",
+    )
+    # langgraph-prebuilt 1.0.1, the last release that supports
+    # langchain-core 0.3, warns about its own AgentStatePydantic
+    # subclass when it is imported. The oldest environment installs it.
+    config.addinivalue_line(
+        "filterwarnings",
+        "ignore:AgentStatePydantic has been moved:DeprecationWarning",
+    )
 
 
 @pytest.fixture(scope="function", name="span_exporter")
@@ -56,7 +76,7 @@ def fixture_metric_reader():
 
 @pytest.fixture(scope="function", name="log_exporter")
 def fixture_log_exporter():
-    exporter = InMemoryLogExporter()
+    exporter = InMemoryLogRecordExporter()
     yield exporter
 
 

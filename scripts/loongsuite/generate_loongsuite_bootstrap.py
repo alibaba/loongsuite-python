@@ -31,6 +31,13 @@ Version strategy:
 - --upstream-version: Version for upstream opentelemetry-instrumentation-* packages
 - --loongsuite-version: Version for loongsuite-* packages
 
+Target libraries, which loongsuite-bootstrap --auto-detect looks for:
+- the instruments and instruments-any extras of the package's pyproject.toml
+- for instrumentation-loongsuite/* packages, also [tool.loongsuite.bootstrap]
+  libraries in it, for libraries that no extra should install
+A package without target libraries is a default instrumentation, which
+--auto-detect always installs.
+
 Usage:
   # Generate with default versions from source
   python scripts/loongsuite/generate_loongsuite_bootstrap.py
@@ -88,7 +95,6 @@ from __future__ import annotations
 from importlib import import_module
 from pkgutil import iter_modules
 from typing import Any
-
 
 _SOURCE_SORT_ORDER = {
     "genai-renamed": 0,
@@ -175,6 +181,7 @@ def _registry_entry(pkg: dict) -> dict:
     libraries = [
         *pkg.get("instruments", []),
         *pkg.get("instruments-any", []),
+        *pkg.get("bootstrap-libraries", []),
     ]
     return {
         "source": pkg.get("bootstrap-source", "unknown"),
@@ -405,7 +412,7 @@ def get_instrumentation_packages(
                     shell=True,
                     cwd=pkg_dir,
                     universal_newlines=True,
-                    stderr=subprocess.DEVNULL,
+                    stderr=subprocess.PIPE,
                 ).strip()
 
                 # Read pyproject.toml
@@ -423,6 +430,12 @@ def get_instrumentation_packages(
                 )
                 instruments = optional_deps.get("instruments", [])
                 instruments_any = optional_deps.get("instruments-any", [])
+                bootstrap_libraries = (
+                    pyproject.get("tool", {})
+                    .get("loongsuite", {})
+                    .get("bootstrap", {})
+                    .get("libraries", [])
+                )
 
                 # Use loongsuite version if specified
                 if loongsuite_version:
@@ -443,6 +456,7 @@ def get_instrumentation_packages(
                     "version": version,
                     "instruments": instruments,
                     "instruments-any": instruments_any,
+                    "bootstrap-libraries": bootstrap_libraries,
                     "requirement": requirement,
                 }
 
@@ -457,13 +471,11 @@ def get_instrumentation_packages(
                     seen_packages[pkg_name] = len(packages)
                     packages.append(new_pkg)
             except subprocess.CalledProcessError as e:
-                logger.warning(
-                    f"Could not get hatch version from {pkg_dir.name}: {e}"
-                )
-                continue
-            except Exception as e:
-                logger.warning(f"Failed to process {pkg_dir.name}: {e}")
-                continue
+                # Skipping the package would remove its registry fragment.
+                raise RuntimeError(
+                    f"could not get hatch version from {pkg_dir.name}: "
+                    f"{e.stderr.strip() or e}"
+                ) from e
 
     return packages
 
