@@ -38,6 +38,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   provides it (1.46.0 and later), and from `opentelemetry._logs` otherwise.
   Since 1.46.0, importing `opentelemetry._logs` emits a `DeprecationWarning`,
   and a future release will remove that module.
+- Fix GenAI telemetry handler initialization with OpenTelemetry 1.46 by
+  calling the logger provider with a keyword for the instrumentation version.
 
 ## Version 0.9.0 (2026-09-07)
 

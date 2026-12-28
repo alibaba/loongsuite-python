@@ -31,7 +31,7 @@ if TYPE_CHECKING:
         Logger,
         LoggerProvider,
         LogRecord,
-        get_logger,
+        get_logger_provider,
     )
 else:
     try:
@@ -39,14 +39,14 @@ else:
             Logger,
             LoggerProvider,
             LogRecord,
-            get_logger,
+            get_logger_provider,
         )
     except ImportError:  # opentelemetry-api < 1.46.0
         from opentelemetry._logs import (
             Logger,
             LoggerProvider,
             LogRecord,
-            get_logger,
+            get_logger_provider,
         )
 
-__all__ = ["LogRecord", "Logger", "LoggerProvider", "get_logger"]
+__all__ = ["LogRecord", "Logger", "LoggerProvider", "get_logger_provider"]

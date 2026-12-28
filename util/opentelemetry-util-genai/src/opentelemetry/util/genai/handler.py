@@ -86,7 +86,7 @@ from opentelemetry.trace import (
 )
 from opentelemetry.util.genai._logs_compat import (  # LoongSuite Extension
     LoggerProvider,
-    get_logger,
+    get_logger_provider,
 )
 from opentelemetry.util.genai.metrics import InvocationMetricsRecorder
 from opentelemetry.util.genai.span_utils import (
@@ -167,10 +167,12 @@ class TelemetryHandler:
         self._metrics_recorder: InvocationMetricsRecorder | None = None
         meter = get_meter(__name__, meter_provider=meter_provider)
         self._metrics_recorder = InvocationMetricsRecorder(meter)
-        self._logger = get_logger(
+        if logger_provider is None:
+            logger_provider = get_logger_provider()
+        # The provider method accepts version= across supported logs APIs.
+        self._logger = logger_provider.get_logger(
             __name__,
-            __version__,
-            logger_provider,
+            version=__version__,
             schema_url=Schemas.V1_37_0.value,
         )
 
