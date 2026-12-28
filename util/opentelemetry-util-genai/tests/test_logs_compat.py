@@ -18,15 +18,21 @@ import textwrap
 
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.semconv.schemas import Schemas
-from opentelemetry.util.genai import span_utils
+from opentelemetry.util.genai._configuration import (
+    OTEL_SEMCONV_STABILITY_OPT_IN,
+    is_experimental_mode,
+)
 from opentelemetry.util.genai.environment_variables import (
+    OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT,
     OTEL_INSTRUMENTATION_GENAI_EMIT_EVENT,
 )
 from opentelemetry.util.genai.handler import TelemetryHandler
 from opentelemetry.util.genai.version import __version__
 
 try:
-    from opentelemetry.sdk.logs import LoggerProvider  # pylint: disable=no-name-in-module
+    from opentelemetry.sdk.logs import (  # pylint: disable=no-name-in-module
+        LoggerProvider,
+    )
     from opentelemetry.sdk.logs.export import (  # pylint: disable=no-name-in-module
         InMemoryLogRecordExporter,
         SimpleLogRecordProcessor,
@@ -75,13 +81,19 @@ def test_import_does_not_use_deprecated_logs_module():
 
 
 def test_handler_exports_event_with_logger_provider_scope(monkeypatch):
-    monkeypatch.setattr(span_utils, "is_experimental_mode", lambda: True)
+    monkeypatch.setenv(
+        OTEL_SEMCONV_STABILITY_OPT_IN, "gen_ai_latest_experimental"
+    )
+    monkeypatch.setenv(
+        OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT, "NO_CONTENT"
+    )
     monkeypatch.setenv(OTEL_INSTRUMENTATION_GENAI_EMIT_EVENT, "true")
     exporter = InMemoryLogRecordExporter()
     logger_provider = LoggerProvider(shutdown_on_exit=False)
     logger_provider.add_log_record_processor(SimpleLogRecordProcessor(exporter))
     tracer_provider = TracerProvider(shutdown_on_exit=False)
 
+    is_experimental_mode.cache_clear()
     try:
         handler = TelemetryHandler(
             tracer_provider=tracer_provider, logger_provider=logger_provider
@@ -90,12 +102,13 @@ def test_handler_exports_event_with_logger_provider_scope(monkeypatch):
             invocation.request_model = "test-model"
 
         (record,) = exporter.get_finished_logs()
-        assert record.log_record.event_name == (
-            "gen_ai.client.inference.operation.details"
-        )
-        assert record.instrumentation_scope.name == TelemetryHandler.__module__
-        assert record.instrumentation_scope.version == __version__
-        assert record.instrumentation_scope.schema_url == Schemas.V1_37_0.value
+        event_name = "gen_ai.client.inference.operation.details"
+        scope = record.instrumentation_scope
+        assert record.log_record.event_name == event_name
+        assert scope.name == TelemetryHandler.__module__
+        assert scope.version == __version__
+        assert scope.schema_url == Schemas.V1_37_0.value
     finally:
+        is_experimental_mode.cache_clear()
         logger_provider.shutdown()
         tracer_provider.shutdown()
