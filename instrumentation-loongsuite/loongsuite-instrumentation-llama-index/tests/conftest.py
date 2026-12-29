@@ -17,7 +17,7 @@
 These tests exercise the instrumentation against the *real*
 ``llama-index-core`` dispatcher and real in-process LLM/embedding stubs
 (``MockLLM`` / ``MockEmbedding``), asserting on the OTel spans exported to an
-``InMemorySpanExporter`` (and events to an ``InMemoryLogExporter``). No
+``InMemorySpanExporter`` (and events to an ``InMemoryLogRecordExporter``). No
 network access or provider credentials are required.
 """
 
@@ -49,7 +49,7 @@ from opentelemetry.instrumentation.llama_index import (  # noqa: E402
 )
 from opentelemetry.sdk._logs import LoggerProvider  # noqa: E402
 from opentelemetry.sdk._logs.export import (  # noqa: E402
-    InMemoryLogExporter,
+    InMemoryLogRecordExporter,
     SimpleLogRecordProcessor,
 )
 from opentelemetry.sdk.metrics import MeterProvider  # noqa: E402
@@ -70,7 +70,7 @@ def fixture_span_exporter():
 
 @pytest.fixture(scope="function", name="log_exporter")
 def fixture_log_exporter():
-    exporter = InMemoryLogExporter()
+    exporter = InMemoryLogRecordExporter()
     yield exporter
     exporter.clear()
 
