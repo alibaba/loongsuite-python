@@ -105,11 +105,7 @@ from opentelemetry.util.genai.types import (
     Text,
     ToolCall,
 )
-from opentelemetry.util.genai.utils import (
-    ContentCapturingMode,
-    get_content_capturing_mode,
-    is_experimental_mode,
-)
+from opentelemetry.util.genai.utils import ContentCapturingMode
 
 logger = logging.getLogger(__name__)
 
@@ -151,18 +147,23 @@ class _RunData:
     )
 
 
-def _should_capture_chain_content() -> bool:
-    """Check if chain input/output content should be recorded."""
+def _set_chain_content(span: Span, key: str, value: Any) -> None:
     try:
-        if not is_experimental_mode():
-            return False
-        return get_content_capturing_mode() in _SPAN_CAPTURE_MODES
+        if not content.captures_span_content():
+            return
     except ValueError:
-        logger.debug(
-            "Content capturing mode check failed (experimental mode or mode value)",
-            exc_info=True,
+        logger.debug("Content capturing mode check failed", exc_info=True)
+        return
+
+    if content.get_content_length_limit() is None:
+        span.set_attribute(key, _safe_json(value))
+    else:
+        # Apply the configured limit to the full JSON, before any legacy cut.
+        span.set_attributes(
+            content.content_attributes(
+                key, _safe_json(value, max_len=None), is_chain=True
+            )
         )
-        return False
 
 
 def _extract_tool_call_arguments(
@@ -557,9 +558,9 @@ class LoongsuiteTracer(BaseTracer):
 
         span.set_attribute(GEN_AI_OPERATION_NAME, "chain")
         span.set_attribute(GEN_AI_SPAN_KIND, "CHAIN")
-        if _should_capture_chain_content():
-            inputs = getattr(run, "inputs", None) or {}
-            span.set_attribute(INPUT_VALUE, _safe_json(inputs))
+        _set_chain_content(
+            span, INPUT_VALUE, getattr(run, "inputs", None) or {}
+        )
 
         # Attach chain span context so non-LangChain children nest correctly.
         current_context = (
@@ -667,9 +668,9 @@ class LoongsuiteTracer(BaseTracer):
         span = rd.span
         if span is None:
             return
-        if _should_capture_chain_content():
-            outputs = getattr(run, "outputs", None) or {}
-            span.set_attribute(OUTPUT_VALUE, _safe_json(outputs))
+        _set_chain_content(
+            span, OUTPUT_VALUE, getattr(run, "outputs", None) or {}
+        )
         span.end()
         _safe_detach(rd.context_token)
 

@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Apply `OTEL_INSTRUMENTATION_GENAI_MESSAGE_CONTENT_MAX_LENGTH` to chain
+  inputs and outputs without cutting JSON values in the middle
+  ([#308](https://github.com/alibaba/loongsuite-python/issues/308)).
+
 - LangChain embedding span support
   ([#157](https://github.com/alibaba/loongsuite-python/pull/157))
 - Recognize opt-in framework and decision-node metadata from LangGraph-based
