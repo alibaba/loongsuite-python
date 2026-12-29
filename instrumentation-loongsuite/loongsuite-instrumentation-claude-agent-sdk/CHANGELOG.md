@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### Fixed
+
+- Record one inference span per Claude Agent SDK response when a response ID
+  is available, including tool-only responses, reasoning, and per-response
+  usage. Older SDKs retain their existing behavior.
+  ([#301](https://github.com/alibaba/loongsuite-python/pull/301))
+
 ## Version 0.9.0 (2026-09-07)
 
 There are no changelog entries for this release.

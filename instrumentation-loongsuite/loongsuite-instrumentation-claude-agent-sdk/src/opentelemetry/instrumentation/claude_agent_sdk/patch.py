@@ -17,12 +17,14 @@
 import logging
 import os
 import time
+from timeit import default_timer
 from typing import Any, Dict, List, Optional
 
 from opentelemetry import baggage
 from opentelemetry import context as otel_context
 from opentelemetry.instrumentation.claude_agent_sdk.utils import (
     extract_usage_from_result_message,
+    extract_usage_metadata,
     get_model_from_options_or_env,
     infer_provider_from_base_url,
 )
@@ -44,6 +46,7 @@ from opentelemetry.util.genai.types import (
     LLMInvocation,
     MessagePart,
     OutputMessage,
+    Reasoning,
     Text,
     ToolCall,
     ToolCallResponse,
@@ -304,8 +307,10 @@ def _apply_skill_fallback(
         tool_invocation.skill_id = f"{_SKILL_ID_PREFIX}{command_name}"
 
 
-def _extract_message_parts(msg: Any) -> List[Any]:
-    """Extract parts (text + tool calls) from an AssistantMessage."""
+def _extract_message_parts(
+    msg: Any, *, include_reasoning: bool = False
+) -> List[Any]:
+    """Extract text, tool calls and, when requested, reasoning without signatures."""
     parts = []
     if not hasattr(msg, "content"):
         return parts
@@ -314,6 +319,8 @@ def _extract_message_parts(msg: Any) -> List[Any]:
         block_type = type(block).__name__
         if block_type == "TextBlock":
             parts.append(Text(content=getattr(block, "text", "")))
+        elif include_reasoning and block_type == "ThinkingBlock":
+            parts.append(Reasoning(content=getattr(block, "thinking", "")))
         elif block_type == "ToolUseBlock":
             tool_call = ToolCall(
                 id=getattr(block, "id", ""),
@@ -333,6 +340,7 @@ def _create_tool_spans_from_message(
     client_managed_runs: Dict[str, ExecuteToolInvocation],
     exclude_tool_names: Optional[List[str]] = None,
     cwd: Optional[str] = None,
+    response_parent: Optional[InvokeAgentInvocation] = None,
 ) -> None:
     """Create tool execution spans from ToolUseBlocks in an AssistantMessage.
 
@@ -352,10 +360,13 @@ def _create_tool_spans_from_message(
 
     # Determine parent span: use active SubAgent span if exists, otherwise agent span
     parent_span = (
-        active_task_stack[-1]["subagent"].span
-        if active_task_stack
-        else agent_invocation.span
-    )
+        response_parent
+        or (
+            active_task_stack[-1]["subagent"]
+            if active_task_stack
+            else agent_invocation
+        )
+    ).span
 
     parent_context_token = None
     if parent_span:
@@ -504,10 +515,11 @@ def _update_token_usage(
     if "output_tokens" in usage_meta:
         agent_invocation.output_tokens = usage_meta["output_tokens"]
 
-    # Update current LLM turn token usage
-    turn_tracker.update_usage(
-        usage_meta.get("input_tokens"), usage_meta.get("output_tokens")
-    )
+    # Only the legacy path attributes cumulative usage to a chat span.
+    if not turn_tracker.saw_response_id:
+        turn_tracker.update_usage(
+            usage_meta.get("input_tokens"), usage_meta.get("output_tokens")
+        )
 
 
 def _process_assistant_message(
@@ -526,6 +538,85 @@ def _process_assistant_message(
     message_model = _resolve_assistant_model(msg, model)
     _apply_assistant_model(agent_invocation, message_model)
 
+    response_id = getattr(msg, "message_id", None)
+    if isinstance(response_id, str) and response_id:
+        arrival_ns = time.time_ns()
+        arrival_monotonic = default_timer()
+        parts = _extract_message_parts(msg, include_reasoning=True)
+        invocation = turn_tracker.current_llm_invocation
+        if invocation is None or invocation.response_id != response_id:
+            turn_tracker.close_llm_turn()
+            parent_tool_use_id = getattr(msg, "parent_tool_use_id", None)
+            response_parent = next(
+                (
+                    task["subagent"]
+                    for task in reversed(active_task_stack)
+                    if task["tool_use_id"] == parent_tool_use_id
+                ),
+                agent_invocation,
+            )
+            invocation = turn_tracker.start_llm_turn(
+                msg,
+                message_model,
+                prompt,
+                collected_messages,
+                provider=infer_provider_from_base_url(),
+                message_arrival_time=arrival_ns / 1_000_000_000,
+                message_arrival_monotonic=arrival_monotonic,
+                agent_invocation=agent_invocation,
+                response_id=response_id,
+                response_parent=response_parent,
+            )
+            turn_tracker.response_parent = response_parent
+            turn_tracker.response_usage.clear()
+            output = OutputMessage(
+                role="assistant", parts=[], finish_reason="stop"
+            )
+            agent_invocation.output_messages.append(output)
+            invocation.output_messages.append(output)
+            if response_parent is agent_invocation:
+                collected_messages.append(
+                    {"role": "assistant", "parts": output.parts}
+                )
+
+        # Finalize on the next boundary, but do not charge time spent
+        # waiting for a tool result or the next message to this response.
+        invocation.end_time_unix_nano = arrival_ns
+        invocation.monotonic_end_s = arrival_monotonic
+        output = invocation.output_messages[0]
+        output.parts.extend(parts)
+        if any(isinstance(part, ToolCall) for part in parts):
+            output.finish_reason = "tool_calls"
+
+        turn_tracker.response_usage.update(
+            extract_usage_metadata(getattr(msg, "usage", None))
+        )
+        usage = turn_tracker.response_usage
+        input_fields = (
+            "input_tokens",
+            "cache_read_input_tokens",
+            "cache_creation_input_tokens",
+        )
+        if any(field in usage for field in input_fields):
+            invocation.input_tokens = sum(
+                usage.get(field, 0) for field in input_fields
+            )
+        if "output_tokens" in usage:
+            invocation.output_tokens = usage["output_tokens"]
+
+        _create_tool_spans_from_message(
+            msg,
+            handler,
+            agent_invocation,
+            active_task_stack,
+            client_managed_runs,
+            cwd=cwd,
+            response_parent=turn_tracker.response_parent,
+        )
+        return
+
+    # Older SDKs have no response ID; retain text-anchored grouping.
+    turn_tracker.close_response_turn()
     parts = _extract_message_parts(msg)
     has_text_content = any(isinstance(p, Text) for p in parts)
     has_tool_calls = any(isinstance(p, ToolCall) for p in parts)
@@ -622,6 +713,7 @@ def _process_user_message(
     client_managed_runs: Dict[str, ExecuteToolInvocation],
 ) -> None:
     """Process UserMessage: close tool spans, collect message content, mark next LLM start."""
+    turn_tracker.close_response_turn()
     user_parts: List[MessagePart] = []
     tool_parts: List[MessagePart] = []
 
@@ -998,6 +1090,12 @@ class AssistantTurnTracker:
         self.current_llm_invocation: Optional[LLMInvocation] = None
         self.last_closed_llm_invocation: Optional[LLMInvocation] = None
         self.next_llm_start_time: Optional[float] = query_start_time
+        self.next_llm_start_monotonic = (
+            default_timer() if query_start_time is not None else None
+        )
+        self.saw_response_id = False
+        self.response_parent: Optional[InvokeAgentInvocation] = None
+        self.response_usage: Dict[str, int] = {}
 
     def start_llm_turn(
         self,
@@ -1008,7 +1106,10 @@ class AssistantTurnTracker:
         provider: str = "anthropic",
         message_arrival_time: Optional[float] = None,
         agent_invocation: Optional[InvokeAgentInvocation] = None,
-    ) -> Optional[LLMInvocation]:
+        response_id: Optional[str] = None,
+        message_arrival_monotonic: Optional[float] = None,
+        response_parent: Optional[InvokeAgentInvocation] = None,
+    ) -> LLMInvocation:
         """Start a new LLM invocation span with pre-recorded start time.
 
         Args:
@@ -1022,12 +1123,12 @@ class AssistantTurnTracker:
             self.next_llm_start_time or message_arrival_time or time.time()
         )
 
-        if self.current_llm_invocation:
-            self.handler.stop_llm(self.current_llm_invocation)
-            self.last_closed_llm_invocation = self.current_llm_invocation
-            self.current_llm_invocation = None
-
+        self.close_llm_turn()
+        start_monotonic = (
+            self.next_llm_start_monotonic or message_arrival_monotonic
+        )
         self.next_llm_start_time = None
+        self.next_llm_start_monotonic = None
 
         input_messages = []
 
@@ -1042,7 +1143,12 @@ class AssistantTurnTracker:
             if "parts" in hist_msg:
                 parts = hist_msg["parts"]
                 if parts:
-                    input_messages.append(InputMessage(role=role, parts=parts))
+                    input_messages.append(
+                        InputMessage(
+                            role=role,
+                            parts=list(parts) if response_id else parts,
+                        )
+                    )
             elif "content" in hist_msg:
                 content = hist_msg["content"]
                 if isinstance(content, str) and content:
@@ -1054,6 +1160,7 @@ class AssistantTurnTracker:
             provider=provider,
             request_model=model,
             input_messages=input_messages,
+            response_id=response_id,
         )
 
         # Add conversation_id (session_id) to LLM span attributes
@@ -1063,7 +1170,21 @@ class AssistantTurnTracker:
                 llm_invocation, agent_invocation.conversation_id
             )
 
-        self.handler.start_llm(llm_invocation)
+        if response_id:
+            self.saw_response_id = True
+            parent_context = (
+                set_span_in_context(response_parent.span)
+                if response_parent and response_parent.span
+                else None
+            )
+            self.handler.start_llm(llm_invocation, context=parent_context)
+            if start_monotonic is not None:
+                llm_invocation.monotonic_start_s = start_monotonic
+            # Keep collecting fragments without making the chat span current
+            # for SDK consumers or tool execution.
+            self.handler.detach_llm_context(llm_invocation)
+        else:
+            self.handler.start_llm(llm_invocation)
         # TODO(telemetry): Use public API for setting span start time
         if llm_invocation.span and start_time:
             start_time_ns = int(start_time * 1_000_000_000)
@@ -1091,6 +1212,7 @@ class AssistantTurnTracker:
     def mark_next_llm_start(self) -> None:
         """Mark the start time for the next LLM invocation."""
         self.next_llm_start_time = time.time()
+        self.next_llm_start_monotonic = default_timer()
 
     def update_usage(
         self, input_tokens: Optional[int], output_tokens: Optional[int]
@@ -1124,6 +1246,14 @@ class AssistantTurnTracker:
             and not _is_unknown_model(model)
         ):
             target_invocation.request_model = model
+
+    def close_response_turn(self) -> None:
+        """Finalize an identified response before processing a non-fragment."""
+        if (
+            self.current_llm_invocation
+            and self.current_llm_invocation.response_id
+        ):
+            self.close_llm_turn()
 
     def close_llm_turn(self) -> None:
         """Close the current LLM invocation span."""
