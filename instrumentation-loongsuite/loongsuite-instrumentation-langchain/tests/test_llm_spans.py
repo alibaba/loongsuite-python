@@ -107,6 +107,44 @@ def _find_chat_spans(span_exporter):
 
 class TestLLMSpanCreation:
     @pytest.mark.parametrize("stream", [False, True])
+    @pytest.mark.parametrize("read", [0, 3])
+    def test_cache_usage(
+        self, instrument_no_content, span_exporter, stream, read
+    ):
+        usage = {
+            "input_tokens": 10,
+            "output_tokens": 5,
+            "total_tokens": 15,
+            "input_token_details": {"cache_read": read, "cache_creation": 1},
+        }
+
+        class CachedModel(FakeChatModel):
+            def _generate(self, messages, **kwargs):
+                result = super()._generate(messages, **kwargs)
+                result.generations[0].message.usage_metadata = usage
+                return result
+
+            def _stream(self, messages, **kwargs):
+                yield ChatGenerationChunk(message=AIMessageChunk(content="ok"))
+                yield ChatGenerationChunk(
+                    message=AIMessageChunk(content="", usage_metadata=usage)
+                )
+
+        model = CachedModel()
+        if stream:
+            list(model.stream("hello"))
+        else:
+            model.invoke("hello")
+
+        (span,) = _find_chat_spans(span_exporter)
+        attrs = span.attributes
+        assert attrs["gen_ai.usage.cache_read.input_tokens"] == read
+        assert attrs["gen_ai.usage.cache_creation.input_tokens"] == 1
+        assert attrs["gen_ai.usage.input_tokens"] == 10
+        assert attrs["gen_ai.usage.output_tokens"] == 5
+        assert attrs["gen_ai.usage.total_tokens"] == 15
+
+    @pytest.mark.parametrize("stream", [False, True])
     def test_model_content_limit(
         self, instrument, span_exporter, set_content_limit, stream
     ):

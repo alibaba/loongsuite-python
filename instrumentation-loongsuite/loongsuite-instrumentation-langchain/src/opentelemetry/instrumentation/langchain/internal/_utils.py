@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Iterator
 from typing import Any
 
 from opentelemetry.util.genai.extended_types import RetrievalDocument
@@ -348,72 +349,92 @@ def _parse_token_usage_dict(token_usage: Any) -> tuple[int | None, int | None]:
     )
 
 
-def _extract_token_usage(run: Any) -> tuple[int | None, int | None]:
-    """Return (input_tokens, output_tokens) from a completed LLM Run.
+def _provider_usage(metadata: Any) -> Iterator[dict[str, Any]]:
+    if isinstance(metadata, dict):
+        for key in ("token_usage", "usage"):
+            usage = metadata.get(key)
+            if isinstance(usage, dict) and usage:
+                yield usage
 
-    Tries multiple LangChain formats in order:
-    1. outputs["llm_output"]["token_usage"] or ["usage"]
-    2. generations[i][j]["generation_info"]["token_usage"] or ["usage"]
-    3. generations[i][j]["message"].response_metadata["token_usage"] or generations[i][j]["message"].response_metadata["usage"] or generations[i][j]["message"]["kwargs"]["response_metadata"]["token_usage"] or generations[i][j]["message"]["kwargs"]["response_metadata"]["usage"]
-    4. generations[i][j]["message"].usage_metadata or generations[i][j]["message"]["kwargs"]["usage_metadata"]
-    """
+
+def _usage_sources(run: Any) -> Iterator[dict[str, Any]]:
+    """Yield provider usage first, then per-generation and message metadata."""
     outputs = getattr(run, "outputs", None) or {}
+    yield from _provider_usage(outputs.get("llm_output"))
 
-    # 1. Primary: llm_output.token_usage / llm_output.usage
-    llm_output = outputs.get("llm_output") or {}
-    token_usage = (
-        llm_output.get("token_usage") or llm_output.get("usage") or {}
-    )
-    inp, out = _parse_token_usage_dict(token_usage)
-    if inp is not None or out is not None:
-        return inp, out
-
-    # 2. Fallback: generations[][].generation_info["token_usage"] or ["usage"]
-    # 3. Fallback: generations[][].message.response_metadata["token_usage"] or generations[][].message.response_metadata["usage"] or generations[][].message["kwargs"]["response_metadata"]["token_usage"] or generations[][].message["kwargs"]["response_metadata"]["usage"]
-    # 4. Fallback: generations[][].message.usage_metadata or generations[][].message["kwargs"]["usage_metadata"]
-    for gen_list in outputs.get("generations") or []:
-        if not isinstance(gen_list, list):
+    for group in outputs.get("generations") or []:
+        if not isinstance(group, list):
             continue
-        for gen in gen_list:
+        for gen in group:
             if not isinstance(gen, dict):
                 continue
-            # Try generation_info
-            gen_info = gen.get("generation_info") or {}
-            token_usage = (
-                gen_info.get("token_usage") or gen_info.get("usage") or {}
-            )
-            inp, out = _parse_token_usage_dict(token_usage)
-            if inp is not None or out is not None:
-                return inp, out
-            msg = gen.get("message")
-            if msg is None:
-                continue
-            # Try message.response_metadata (serialized: kwargs.response_metadata)
-            if isinstance(msg, dict):
-                metadata = (msg.get("kwargs") or {}).get(
-                    "response_metadata"
-                ) or {}
-            else:
-                metadata = getattr(msg, "response_metadata", None) or {}
-            if isinstance(metadata, dict):
-                token_usage = (
-                    metadata.get("token_usage") or metadata.get("usage") or {}
-                )
-                inp, out = _parse_token_usage_dict(token_usage)
-                if inp is not None or out is not None:
-                    return inp, out
-            # Try message.usage_metadata (serialized: kwargs.usage_metadata)
-            if isinstance(msg, dict):
-                metadata = (msg.get("kwargs") or {}).get(
-                    "usage_metadata"
-                ) or {}
-            else:
-                metadata = getattr(msg, "usage_metadata", None) or {}
-            inp, out = _parse_token_usage_dict(metadata)
-            if inp is not None or out is not None:
-                return inp, out
+            yield from _provider_usage(gen.get("generation_info"))
 
-    return None, None
+            msg = gen.get("message")
+            if isinstance(msg, dict):
+                # Serialized LangChain messages wrap their fields in kwargs.
+                fields = msg.get("kwargs") or msg
+                if not isinstance(fields, dict):
+                    continue
+                response = fields.get("response_metadata")
+                usage = fields.get("usage_metadata")
+            else:
+                response = getattr(msg, "response_metadata", None)
+                usage = getattr(msg, "usage_metadata", None)
+            yield from _provider_usage(response)
+            if isinstance(usage, dict):
+                yield usage
+
+
+def _token_count(*values: Any) -> int | None:
+    for value in values:
+        if (
+            isinstance(value, int)
+            and not isinstance(value, bool)
+            and value >= 0
+        ):
+            return value
+    return None
+
+
+def _extract_token_usage(
+    run: Any,
+) -> tuple[int | None, int | None, int | None, int | None]:
+    """Return input, output, cache read and cache creation counts.
+
+    Keep the first input/output pair. Cache details may only appear on
+    the final message even when the provider already reported totals.
+    """
+    inp = out = read = creation = None
+    for usage in _usage_sources(run):
+        if inp is None and out is None:
+            inp, out = _parse_token_usage_dict(usage)
+        details = (
+            usage.get("input_token_details")
+            or usage.get("prompt_tokens_details")
+            or usage.get("input_tokens_details")
+        )
+        if not isinstance(details, dict):
+            details = {}
+        if read is None:
+            read = _token_count(
+                details.get("cache_read"),
+                details.get("cached_tokens"),
+                usage.get("cache_read_input_tokens"),
+            )
+        if creation is None:
+            creation = _token_count(
+                details.get("cache_creation"),
+                details.get("cache_creation_tokens"),
+                usage.get("cache_creation_input_tokens"),
+            )
+        if (
+            (inp is not None or out is not None)
+            and read is not None
+            and creation is not None
+        ):
+            break
+    return inp, out, read, creation
 
 
 def _extract_finish_reasons(run: Any) -> list[str] | None:

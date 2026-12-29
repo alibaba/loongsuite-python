@@ -17,6 +17,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Record cache read and creation token counts on LangChain model spans,
+  including usage reported on the final streaming chunk.
+
 - Preserve zero, `False`, and empty collections in tool span results
   ([#307](https://github.com/alibaba/loongsuite-python/issues/307)).
 - Recover the response model from generation message metadata when LangChain

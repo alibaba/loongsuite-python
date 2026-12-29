@@ -354,7 +354,12 @@ class LoongsuiteTracer(BaseTracer):
         try:
             inv: LLMInvocation = rd.invocation
             inv.output_messages = _extract_llm_output_messages(run)
-            inv.input_tokens, inv.output_tokens = _extract_token_usage(run)
+            (
+                inv.input_tokens,
+                inv.output_tokens,
+                inv.usage_cache_read_input_tokens,
+                inv.usage_cache_creation_input_tokens,
+            ) = _extract_token_usage(run)
             inv.finish_reasons = _extract_finish_reasons(run)
             inv.response_model_name = _extract_response_model(run)
             self._handler.stop_llm(inv)
