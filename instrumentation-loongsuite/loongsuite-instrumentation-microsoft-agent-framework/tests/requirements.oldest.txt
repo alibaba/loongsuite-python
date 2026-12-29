@@ -12,8 +12,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-pytest==7.4.4
-pytest-asyncio==0.21.0
+pytest
+pytest-asyncio
 pytest-vcr==1.0.2
 vcrpy==8.1.1
 wrapt>=1.14,<2.0.0

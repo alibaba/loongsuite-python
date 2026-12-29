@@ -16,8 +16,8 @@
 # the oldest supported version of external dependencies.
 
 claude-agent-sdk>=0.1.0
-pytest==7.4.4
-pytest-asyncio==0.21.0
+pytest
+pytest-asyncio
 pyyaml>=6.0
 wrapt==1.17.3
 opentelemetry-exporter-otlp-proto-http~=1.30

@@ -16,8 +16,8 @@
 # the oldest supported version of external dependencies.
 
 dashscope>=1.0.0
-pytest==7.4.4
-pytest-asyncio==0.21.0
+pytest
+pytest-asyncio
 pytest-vcr==1.0.2
 vcrpy>=4.2.0
 # Python 3.9 resolves vcrpy 4.x, which is not compatible with urllib3 2.x.
