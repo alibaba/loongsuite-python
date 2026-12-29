@@ -253,6 +253,9 @@ Console 导出用于本地检查；生产环境按所需信号配置 OTLP 等导
 例如模型输入超限时，``loongsuite.input.messages.limit_action`` 为 ``truncated``（截断）
 或 ``omitted``（省略），``loongsuite.input.messages.original_length`` 记录原始字符数。
 
+LangChain 的 Chain Span 对 ``input.value`` 和 ``output.value`` 分别应用同一限制。
+设置 ``unlimited`` 可保留完整内容。
+
 未设置或留空时沿用各插桩的原有行为。其他无效值会触发一次警告。
 ``unlimited`` 取消统一限制，显式设置的 ``ALGOTUNE_OTEL_MAX_CONTENT_LENGTH`` 仍然生效。
 

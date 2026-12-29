@@ -133,6 +133,14 @@ loongsuite-instrument <your_run_command>
 | Embedding | `EMBEDDING` | `gen_ai.operation.name=embeddings`, `gen_ai.request.model`, `gen_ai.provider.name`, `server.address`, `server.port`, `gen_ai.embeddings.dimension.count`, `gen_ai.request.encoding_formats` |
 | Reranker | `RERANKER` | `gen_ai.operation.name=rerank_documents`, `gen_ai.request.model`, `gen_ai.rerank.documents.count`, `gen_ai.request.top_k`, `gen_ai.rerank.input_documents`, `gen_ai.rerank.output_documents` (when content capture enabled) |
 
+When span content capture is enabled, `OTEL_INSTRUMENTATION_GENAI_MESSAGE_CONTENT_MAX_LENGTH`
+limits `input.value` and `output.value` separately. A positive character limit
+allows JSON whitespace to be removed. If the value still exceeds the limit,
+the span omits it and records the original length and the action, for example
+`loongsuite.input.value.original_length` and `loongsuite.input.value.limit_action=omitted`.
+Use `unlimited` to keep the full value. An unset or empty setting keeps the
+legacy 4,096-character cutoff and truncation suffix.
+
 ReAct Step spans are created for each Reasoning-Acting iteration, with the hierarchy: Agent > ReAct Step > LLM/Tool. Supported agent types:
 
 - **AgentExecutor** (LangChain 0.x / 1.x) — detected by `run.name`

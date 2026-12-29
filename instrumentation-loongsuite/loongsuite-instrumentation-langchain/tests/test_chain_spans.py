@@ -26,6 +26,8 @@ from opentelemetry.instrumentation.langchain.internal.semconv import (
     OUTPUT_VALUE,
 )
 from opentelemetry.trace import StatusCode
+from opentelemetry.util.genai import utils
+from opentelemetry.util.genai.types import ContentCapturingMode
 
 
 def _find_chain_spans(span_exporter):
@@ -75,6 +77,70 @@ class TestChainSpanCreation:
 
 class TestChainInputOutputContent:
     """Verify actual input/output values in chain span attributes."""
+
+    @pytest.mark.parametrize("oversized", [INPUT_VALUE, OUTPUT_VALUE])
+    def test_chain_limits_each_field(
+        self, instrument, span_exporter, set_content_limit, oversized
+    ):
+        small = {"key": "汉字"}
+        large = {"key": "字" * 5000}
+        # The small value fits exactly after JSON whitespace is removed.
+        limit = len('{"key":"汉字"}')
+        set_content_limit(str(limit))
+        inputs, outputs = (
+            (large, small) if oversized == INPUT_VALUE else (small, large)
+        )
+        result = RunnableLambda(lambda x: outputs).invoke(inputs)
+        assert result == outputs
+
+        attrs = _find_chain_spans(span_exporter)[0].attributes
+        other = OUTPUT_VALUE if oversized == INPUT_VALUE else INPUT_VALUE
+        assert json.loads(attrs[other]) == small
+        assert len(attrs[other]) == limit
+        assert oversized not in attrs
+        assert attrs[f"loongsuite.{oversized}.limit_action"] == "omitted"
+        assert attrs[f"loongsuite.{oversized}.original_length"] == len(
+            json.dumps(large, ensure_ascii=False)
+        )
+
+    @pytest.mark.parametrize("limit", [None, "", "8192", "unlimited"])
+    def test_chain_legacy_limit(
+        self, instrument, span_exporter, set_content_limit, limit
+    ):
+        set_content_limit(limit)
+        data = {"text": "x" * 5000}
+        RunnableLambda(lambda x: x).invoke(data)
+        attrs = _find_chain_spans(span_exporter)[0].attributes
+        for key in (INPUT_VALUE, OUTPUT_VALUE):
+            if not limit:
+                assert attrs[key] == json.dumps(data)[:4096] + "...[truncated]"
+            else:
+                assert json.loads(attrs[key]) == data
+
+    def test_chain_respects_runtime_capture_policy(
+        self, instrument, span_exporter, set_content_limit, monkeypatch
+    ):
+        set_content_limit("unlimited")
+        monkeypatch.setattr(
+            utils,
+            "get_content_capturing_mode",
+            lambda: ContentCapturingMode.NO_CONTENT,
+        )
+        RunnableLambda(lambda x: x).invoke({"key": "private"})
+        attrs = _find_chain_spans(span_exporter)[0].attributes
+        assert INPUT_VALUE not in attrs
+        assert OUTPUT_VALUE not in attrs
+
+    def test_chain_limit_does_not_enable_capture(
+        self, instrument_no_content, span_exporter, set_content_limit
+    ):
+        set_content_limit("8")
+        RunnableLambda(lambda x: x).invoke({"key": "sensitive"})
+        attrs = _find_chain_spans(span_exporter)[0].attributes
+        for key in (INPUT_VALUE, OUTPUT_VALUE):
+            assert key not in attrs
+            assert f"loongsuite.{key}.limit_action" not in attrs
+            assert f"loongsuite.{key}.original_length" not in attrs
 
     def test_input_value_contains_data(self, instrument, span_exporter):
         chain = RunnableLambda(lambda x: f"result({x})")

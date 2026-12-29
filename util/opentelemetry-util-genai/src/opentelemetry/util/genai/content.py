@@ -199,14 +199,21 @@ def _compact_json(value: str, limit: int) -> str | None:
 
 
 def content_attributes(
-    key: str, value: Any, *, compact_json: bool = False, local_limit: int = 0
+    key: str,
+    value: Any,
+    *,
+    compact_json: bool = False,
+    local_limit: int = 0,
+    is_chain: bool = False,
 ) -> dict[str, Any]:
     """Limit one serialized value without changing the event or application data."""
     limit = get_content_length_limit()
     if limit is not None and local_limit > 0:
         limit = min(limit or local_limit, local_limit)
+    # Generic input/output keys also occur on spans unrelated to chains.
+    chain_field = is_chain and key in ("input.value", "output.value")
     if (
-        (key not in _TOOL_KEYS and key not in MESSAGE_KEYS)
+        (not chain_field and key not in _TOOL_KEYS and key not in MESSAGE_KEYS)
         or not limit
         or not isinstance(value, str)
         or len(value) <= limit

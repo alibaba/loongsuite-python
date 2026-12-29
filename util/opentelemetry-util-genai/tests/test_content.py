@@ -201,6 +201,17 @@ def test_only_tool_fields_are_limited(monkeypatch):
     }
 
 
+@pytest.mark.parametrize("key", ["input.value", "output.value"])
+def test_chain_limits_require_explicit_opt_in(monkeypatch, key):
+    monkeypatch.setenv(LENGTH, "3")
+    value = '{"key": 1}'
+    assert content_attributes(key, value) == {key: value}
+    assert content_attributes(key, value, is_chain=True) == {
+        f"loongsuite.{key}.limit_action": "omitted",
+        f"loongsuite.{key}.original_length": len(value),
+    }
+
+
 @pytest.fixture(name="oversized_json", params=["array", "string"])
 def fixture_oversized_json(monkeypatch, request):
     monkeypatch.setenv(LENGTH, "4096")

@@ -526,7 +526,7 @@ def _documents_to_retrieval_documents(documents: Any) -> list:
 # ---------------------------------------------------------------------------
 
 
-def _safe_json(obj: Any, max_len: int = 4096) -> str:
+def _safe_json(obj: Any, max_len: int | None = 4096) -> str:
     try:
         s = json.dumps(obj, ensure_ascii=False, default=str)
     except Exception:
@@ -534,6 +534,6 @@ def _safe_json(obj: Any, max_len: int = 4096) -> str:
             "Failed to JSON serialize object, using str()", exc_info=True
         )
         s = str(obj)
-    if len(s) > max_len:
+    if max_len is not None and len(s) > max_len:
         s = s[:max_len] + "...[truncated]"
     return s
