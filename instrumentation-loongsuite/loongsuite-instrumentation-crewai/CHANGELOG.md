@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+## Version 0.10.0 (2026-12-24)
+
 ### Fixed
 
 - Trace the tools that crewAI calls by native function calling: it runs them
