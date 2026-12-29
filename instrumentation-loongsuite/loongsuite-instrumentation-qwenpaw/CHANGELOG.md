@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### Fixed
+
+- Prevent ordinary shell subprocesses from repeating LoongSuite auto-instrumentation
+  while preserving instrumentation and trace propagation for agent-chat subprocesses.
+
 ### Added
 
 - Propagate trace context to child CoPaw and QwenPaw agent-chat subprocesses

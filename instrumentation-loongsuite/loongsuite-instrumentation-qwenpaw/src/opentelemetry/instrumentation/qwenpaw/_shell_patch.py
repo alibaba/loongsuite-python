@@ -28,6 +28,51 @@ from ._constants import COPAW_OTEL_CHILD_AGENT, COPAW_OTEL_INJECT_SHELL_TRACE
 from ._env_carrier import EnvironmentSetter
 
 logger = logging.getLogger(__name__)
+_SITE_BOOTSTRAP_ENV = "LOONGSUITE_PYTHON_SITE_BOOTSTRAP"
+_AUTO_INSTRUMENTATION_PARTS = (
+    "opentelemetry",
+    "instrumentation",
+    "auto_instrumentation",
+)
+
+
+def _is_auto_instrumentation_path(path: str) -> bool:
+    parts = (
+        os.path.normcase(os.path.normpath(path)).replace("\\", "/").split("/")
+    )
+    width = len(_AUTO_INSTRUMENTATION_PARTS)
+    return any(
+        tuple(parts[index : index + width]) == _AUTO_INSTRUMENTATION_PARTS
+        for index in range(len(parts) - width + 1)
+    )
+
+
+def _disable_child_auto_instrumentation(env):
+    source = os.environ if env is None else env
+    pythonpath = source.get("PYTHONPATH", "")
+    bootstrap_enabled = (
+        source.get(_SITE_BOOTSTRAP_ENV, "").strip().lower() == "true"
+    )
+    if not bootstrap_enabled and not any(
+        _is_auto_instrumentation_path(path)
+        for path in pythonpath.split(os.pathsep)
+        if path
+    ):
+        return env
+
+    child_env = dict(source)
+    if pythonpath:
+        remaining = [
+            path
+            for path in pythonpath.split(os.pathsep)
+            if not path or not _is_auto_instrumentation_path(path)
+        ]
+        if remaining:
+            child_env["PYTHONPATH"] = os.pathsep.join(remaining)
+        else:
+            child_env.pop("PYTHONPATH", None)
+    child_env[_SITE_BOOTSTRAP_ENV] = "false"
+    return child_env
 
 
 def should_inject_trace_for_shell_command(command: str) -> bool:
@@ -48,7 +93,7 @@ def should_inject_trace_for_shell_command(command: str) -> bool:
 
 def _build_subprocess_env(command, env):
     if not should_inject_trace_for_shell_command(command):
-        return env
+        return _disable_child_auto_instrumentation(env)
     if not trace.get_current_span().get_span_context().is_valid:
         return env
     delta = {}

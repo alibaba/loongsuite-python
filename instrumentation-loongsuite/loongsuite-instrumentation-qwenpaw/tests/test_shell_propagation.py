@@ -6,6 +6,7 @@
 #
 #     http://www.apache.org/licenses/LICENSE-2.0
 
+import os
 from importlib import import_module
 from importlib.util import find_spec
 from types import SimpleNamespace
@@ -19,6 +20,7 @@ from opentelemetry.instrumentation.qwenpaw._constants import (
     COPAW_OTEL_INJECT_SHELL_TRACE,
 )
 from opentelemetry.instrumentation.qwenpaw._shell_patch import (
+    _SITE_BOOTSTRAP_ENV,
     _build_subprocess_env,
     _ShellAsyncio,
     instrument_shell,
@@ -56,6 +58,55 @@ def test_build_subprocess_env_sets_child_marker_and_traceparent(
 def test_no_parent_context_preserves_environment():
     env = {"PATH": "/bin"}
     assert _build_subprocess_env("qwenpaw agents chat", env) is env
+
+
+def test_non_agent_shell_disables_inherited_auto_instrumentation():
+    auto_instrumentation = os.path.join(
+        "venv",
+        "site-packages",
+        "opentelemetry",
+        "instrumentation",
+        "auto_instrumentation",
+    )
+    application_path = os.path.join("workspace", "application")
+    env = {
+        "PATH": "/bin",
+        "PYTHONPATH": os.pathsep.join(
+            [application_path, auto_instrumentation]
+        ),
+        _SITE_BOOTSTRAP_ENV: "true",
+    }
+
+    child_env = _build_subprocess_env("python3 scripts/skill.py", env)
+
+    assert child_env is not env
+    assert child_env["PATH"] == "/bin"
+    assert child_env["PYTHONPATH"] == application_path
+    assert child_env[_SITE_BOOTSTRAP_ENV] == "false"
+
+
+def test_agent_chat_keeps_auto_instrumentation_and_trace_context(
+    tracer_provider,
+):
+    auto_instrumentation = os.path.join(
+        "venv",
+        "site-packages",
+        "opentelemetry",
+        "instrumentation",
+        "auto_instrumentation",
+    )
+    env = {
+        "PYTHONPATH": auto_instrumentation,
+        _SITE_BOOTSTRAP_ENV: "true",
+    }
+
+    with tracer_provider.get_tracer(__name__).start_as_current_span("parent"):
+        child_env = _build_subprocess_env("qwenpaw agents chat", env)
+
+    assert child_env["PYTHONPATH"] == auto_instrumentation
+    assert child_env[_SITE_BOOTSTRAP_ENV] == "true"
+    assert child_env[COPAW_OTEL_CHILD_AGENT] == "1"
+    assert "TRACEPARENT" in child_env
 
 
 @pytest.mark.asyncio
