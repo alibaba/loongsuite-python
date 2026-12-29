@@ -3,6 +3,7 @@
 # individual paths within this repository.
 name: 'Component Owners'
 
+# See .github/component-owners.md for the Actions event policy and recovery checks.
 on:
   pull_request_target:
 
@@ -21,4 +22,4 @@ jobs:
     # - https://github.com/dyladan/component-owners/issues/8
     continue-on-error: true
     steps:
-      - uses: dyladan/component-owners@main
+      - uses: dyladan/component-owners@d66f135510221a6915c8e27263e8b1c4a08b2d1c
