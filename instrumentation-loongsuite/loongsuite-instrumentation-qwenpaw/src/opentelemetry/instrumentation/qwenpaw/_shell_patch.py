@@ -128,6 +128,14 @@ class _ShellAsyncio(ObjectProxy):
             cmd, *args, **kwargs
         )
 
+    async def create_subprocess_exec(self, program, *args, **kwargs):
+        # QwenPaw 2.3.1 runs the POSIX shell directly as shell -c <command>.
+        if len(args) == 2 and args[0] == "-c" and isinstance(args[1], str):
+            kwargs["env"] = _build_subprocess_env(args[1], kwargs.get("env"))
+        return await self.__wrapped__.create_subprocess_exec(
+            program, *args, **kwargs
+        )
+
     async def to_thread(self, func, *args, **kwargs):
         if func is self._self_windows_runner and len(args) >= 4:
             cmd, cwd, timeout, env, *rest = args
