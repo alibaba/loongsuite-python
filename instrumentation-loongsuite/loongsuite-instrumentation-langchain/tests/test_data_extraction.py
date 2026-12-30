@@ -430,6 +430,25 @@ class TestExtractTokenUsage:
         run = _FakeRun(outputs={"llm_output": {"usage": usage}})
         assert _extract_token_usage(run)[2:] == expected
 
+    @pytest.mark.parametrize(
+        "provider, count, details, expected",
+        [
+            ("anthropic", 0, {"cache_read_input_tokens": 8}, 8),
+            ("anthropic", 2, {"cache_creation_input_tokens": 3}, 5),
+            ("anthropic", 13, {"input_token_details": {"cache_read": 8}}, 13),
+            ("openai", 13, {"input_tokens_details": {"cached_tokens": 8}}, 13),
+            ("other", 13, {"cache_read_input_tokens": 8}, 13),
+        ],
+    )
+    def test_provider_input_total(self, provider, count, details, expected):
+        run = _FakeRun(
+            serialized={"id": ["langchain", "chat_models", provider]},
+            outputs={
+                "llm_output": {"usage": {"input_tokens": count, **details}}
+            },
+        )
+        assert _extract_token_usage(run)[0] == expected
+
     def test_cache_usage_falls_back_per_field(self):
         message = {
             "kwargs": {

@@ -409,6 +409,19 @@ def _extract_token_usage(
     for usage in _usage_sources(run):
         if inp is None and out is None:
             inp, out = _parse_token_usage_dict(usage)
+            # Anthropic reports uncached input in raw usage. LangChain's
+            # normalized usage already includes both cache counts.
+            if (
+                inp is not None
+                and "input_tokens" in usage
+                and "input_token_details" not in usage
+                and _extract_provider(run) == "anthropic"
+            ):
+                for key in (
+                    "cache_read_input_tokens",
+                    "cache_creation_input_tokens",
+                ):
+                    inp += _token_count(usage.get(key)) or 0
         details = (
             usage.get("input_token_details")
             or usage.get("prompt_tokens_details")
