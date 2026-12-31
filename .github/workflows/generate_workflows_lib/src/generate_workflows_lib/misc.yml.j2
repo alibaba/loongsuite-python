@@ -35,7 +35,10 @@ jobs:
 
   {{ job_data }}:
     name: {{ job_data }}
-    runs-on: {{ "ubuntu-latest" if job_data == "docker-tests" else runner }}
+    {%- if job_data == "precommit" %}
+    # Keep cold hook installs off ARC, where they can exhaust the job timeout.
+    {%- endif %}
+    runs-on: {{ "ubuntu-latest" if job_data in ("docker-tests", "precommit") else runner }}
     timeout-minutes: 30
     {%- if job_data == "generate-workflows" %}
     if: |
