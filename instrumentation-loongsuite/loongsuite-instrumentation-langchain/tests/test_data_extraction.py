@@ -401,6 +401,79 @@ class TestParseTokenUsageDict:
 
 
 class TestExtractTokenUsage:
+    @pytest.mark.parametrize(
+        "usage, expected",
+        [
+            ({"prompt_tokens_details": {"cached_tokens": 0}}, (0, None)),
+            ({"input_tokens_details": {"cached_tokens": 3}}, (3, None)),
+            (
+                {
+                    "cache_read_input_tokens": 1,
+                    "cache_creation_input_tokens": 0,
+                },
+                (1, 0),
+            ),
+            (
+                {
+                    "input_token_details": {
+                        "cache_read": True,
+                        "cache_creation": -1,
+                    }
+                },
+                (None, None),
+            ),
+            ({"prompt_tokens_details": "invalid"}, (None, None)),
+            ({"input_tokens": 5, "output_tokens": 3}, (None, None)),
+        ],
+    )
+    def test_cache_usage(self, usage, expected):
+        run = _FakeRun(outputs={"llm_output": {"usage": usage}})
+        assert _extract_token_usage(run)[2:] == expected
+
+    @pytest.mark.parametrize(
+        "provider, count, details, expected",
+        [
+            ("anthropic", 0, {"cache_read_input_tokens": 8}, 8),
+            ("anthropic", 2, {"cache_creation_input_tokens": 3}, 5),
+            ("anthropic", 13, {"input_token_details": {"cache_read": 8}}, 13),
+            ("openai", 13, {"input_tokens_details": {"cached_tokens": 8}}, 13),
+            ("other", 13, {"cache_read_input_tokens": 8}, 13),
+        ],
+    )
+    def test_provider_input_total(self, provider, count, details, expected):
+        run = _FakeRun(
+            serialized={"id": ["langchain", "chat_models", provider]},
+            outputs={
+                "llm_output": {"usage": {"input_tokens": count, **details}}
+            },
+        )
+        assert _extract_token_usage(run)[0] == expected
+
+    def test_cache_usage_falls_back_per_field(self):
+        message = {
+            "kwargs": {
+                "usage_metadata": {
+                    "input_token_details": {
+                        "cache_read": 4,
+                        "cache_creation": 2,
+                    },
+                }
+            }
+        }
+        run = _FakeRun(
+            outputs={
+                "llm_output": {
+                    "token_usage": {
+                        "prompt_tokens": 10,
+                        "completion_tokens": 5,
+                        "prompt_tokens_details": {"cached_tokens": 0},
+                    }
+                },
+                "generations": [[{"message": message}]],
+            }
+        )
+        assert _extract_token_usage(run) == (10, 5, 0, 2)
+
     def test_from_llm_output(self):
         run = _FakeRun(
             outputs={
@@ -412,7 +485,7 @@ class TestExtractTokenUsage:
                 }
             }
         )
-        inp, out = _extract_token_usage(run)
+        inp, out, _, _ = _extract_token_usage(run)
         assert inp == 10
         assert out == 20
 
@@ -427,7 +500,7 @@ class TestExtractTokenUsage:
                 }
             }
         )
-        inp, out = _extract_token_usage(run)
+        inp, out, _, _ = _extract_token_usage(run)
         assert inp == 5
         assert out == 15
 
@@ -451,7 +524,7 @@ class TestExtractTokenUsage:
                 ]
             }
         )
-        inp, out = _extract_token_usage(run)
+        inp, out, _, _ = _extract_token_usage(run)
         assert inp == 39
         assert out == 8
 
@@ -474,7 +547,7 @@ class TestExtractTokenUsage:
                 ]
             }
         )
-        inp, out = _extract_token_usage(run)
+        inp, out, _, _ = _extract_token_usage(run)
         assert inp == 12
         assert out == 6
 
@@ -502,7 +575,7 @@ class TestExtractTokenUsage:
                 ]
             }
         )
-        inp, out = _extract_token_usage(run)
+        inp, out, _, _ = _extract_token_usage(run)
         assert inp == 100
         assert out == 25
 
@@ -529,7 +602,7 @@ class TestExtractTokenUsage:
                 ]
             }
         )
-        inp, out = _extract_token_usage(run)
+        inp, out, _, _ = _extract_token_usage(run)
         assert inp == 50
         assert out == 10
 
@@ -557,7 +630,7 @@ class TestExtractTokenUsage:
                 ],
             }
         )
-        inp, out = _extract_token_usage(run)
+        inp, out, _, _ = _extract_token_usage(run)
         assert inp == 1
         assert out == 2
 
@@ -583,7 +656,7 @@ class TestExtractTokenUsage:
                 ]
             }
         )
-        inp, out = _extract_token_usage(run)
+        inp, out, _, _ = _extract_token_usage(run)
         assert inp == 30
         assert out == 12
 
@@ -608,7 +681,7 @@ class TestExtractTokenUsage:
                 ]
             }
         )
-        inp, out = _extract_token_usage(run)
+        inp, out, _, _ = _extract_token_usage(run)
         assert inp == 80
         assert out == 20
 
@@ -624,7 +697,7 @@ class TestExtractTokenUsage:
                 }
             }
         )
-        inp, out = _extract_token_usage(run)
+        inp, out, _, _ = _extract_token_usage(run)
         assert inp == 200
         assert out == 75
 
@@ -651,13 +724,13 @@ class TestExtractTokenUsage:
                 ]
             }
         )
-        inp, out = _extract_token_usage(run)
+        inp, out, _, _ = _extract_token_usage(run)
         assert inp == 15
         assert out == 7
 
     def test_no_token_usage(self):
         run = _FakeRun(outputs={})
-        inp, out = _extract_token_usage(run)
+        inp, out, _, _ = _extract_token_usage(run)
         assert inp is None
         assert out is None
 
