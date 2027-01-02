@@ -19,13 +19,13 @@ from __future__ import annotations
 import logging
 
 from opentelemetry.util.genai.extended_types import EmbeddingInvocation
-from opentelemetry.util.genai.types import Error
 
 from ..utils import (
     DASHSCOPE_SERVER_ADDRESS,
     DASHSCOPE_SERVER_PORT,
     _get_parameter,
 )
+from .common import _record_call_error, _suppress_instrumentation_errors
 
 logger = logging.getLogger(__name__)
 
@@ -73,38 +73,30 @@ def wrap_text_embedding_call(wrapped, instance, args, kwargs, handler=None):
 
         # Start embedding invocation (creates span)
         handler.start_embedding(invocation)
-
-        try:
-            # Execute the wrapped call
-            result = wrapped(*args, **kwargs)
-
-            # Extract usage information and other attributes
-            # DashScope embedding response uses total_tokens (not input_tokens)
-            if result:
-                try:
-                    usage = getattr(result, "usage", None)
-                    if usage is not None and isinstance(usage, dict):
-                        # For embedding, DashScope uses total_tokens instead of input_tokens
-                        total_tokens = usage.get("total_tokens")
-                        if total_tokens is not None:
-                            invocation.input_tokens = total_tokens
-                except (KeyError, AttributeError) as e:
-                    # If usage extraction fails, continue without setting input_tokens
-                    logger.debug(
-                        "Failed to extract usage information from embedding response: %s",
-                        e,
-                    )
-
-            # Successfully complete (sets attributes and ends span)
-            handler.stop_embedding(invocation)
-            return result
-
-        except Exception as e:
-            # Failure handling (sets error attributes and ends span)
-            error = Error(message=str(e), type=type(e))
-            handler.fail_embedding(invocation, error)
-            raise
-
     except Exception as e:
         logger.exception("Error in embedding instrumentation wrapper: %s", e)
         return wrapped(*args, **kwargs)
+
+    with _record_call_error(invocation, handler.fail_embedding):
+        result = wrapped(*args, **kwargs)
+
+    with _suppress_instrumentation_errors():
+        # Extract usage information and other attributes
+        # DashScope embedding response uses total_tokens (not input_tokens)
+        if result:
+            try:
+                usage = getattr(result, "usage", None)
+                if usage is not None and isinstance(usage, dict):
+                    # For embedding, DashScope uses total_tokens instead of input_tokens
+                    total_tokens = usage.get("total_tokens")
+                    if total_tokens is not None:
+                        invocation.input_tokens = total_tokens
+            except (KeyError, AttributeError) as e:
+                # If usage extraction fails, continue without setting input_tokens
+                logger.debug(
+                    "Failed to extract usage information from embedding response: %s",
+                    e,
+                )
+    with _suppress_instrumentation_errors():
+        handler.stop_embedding(invocation)
+    return result

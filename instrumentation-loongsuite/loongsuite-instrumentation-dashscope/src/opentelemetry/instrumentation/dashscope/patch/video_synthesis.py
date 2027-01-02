@@ -19,7 +19,6 @@ from __future__ import annotations
 import logging
 
 from opentelemetry import context
-from opentelemetry.util.genai.types import Error
 
 from ..utils import (
     _SKIP_INSTRUMENTATION_KEY,
@@ -28,6 +27,7 @@ from ..utils import (
     _update_invocation_from_video_synthesis_async_response,
     _update_invocation_from_video_synthesis_response,
 )
+from .common import _record_call_error, _suppress_instrumentation_errors
 
 logger = logging.getLogger(__name__)
 
@@ -55,6 +55,7 @@ def wrap_video_synthesis_call(wrapped, instance, args, kwargs, handler=None):
         logger.warning("Handler not provided, skipping instrumentation")
         return wrapped(*args, **kwargs)
 
+    token = None
     try:
         # Create invocation object
         invocation = _create_invocation_from_video_synthesis(kwargs, model)
@@ -66,33 +67,27 @@ def wrap_video_synthesis_call(wrapped, instance, args, kwargs, handler=None):
 
         # Start LLM invocation (creates span)
         handler.start_llm(invocation)
-
-        try:
-            # Execute the wrapped call (internal will call async_call + wait)
-            result = wrapped(*args, **kwargs)
-
-            # Update invocation with response data
-            _update_invocation_from_video_synthesis_response(
-                invocation, result
-            )
-            handler.stop_llm(invocation)
-
-            return result
-
-        except Exception as e:
-            error = Error(message=str(e), type=type(e))
-            handler.fail_llm(invocation, error)
-            raise
-        finally:
-            # Restore _SKIP_INSTRUMENTATION_KEY context
-            if token is not None:
-                context.detach(token)
-
     except Exception as e:
         logger.exception(
             "Error in video synthesis instrumentation wrapper: %s", e
         )
+        if token is not None:
+            context.detach(token)
         return wrapped(*args, **kwargs)
+
+    try:
+        with _record_call_error(invocation, handler.fail_llm):
+            result = wrapped(*args, **kwargs)
+
+        with _suppress_instrumentation_errors():
+            _update_invocation_from_video_synthesis_response(
+                invocation, result
+            )
+        with _suppress_instrumentation_errors():
+            handler.stop_llm(invocation)
+        return result
+    finally:
+        context.detach(token)
 
 
 def wrap_video_synthesis_async_call(
@@ -131,29 +126,24 @@ def wrap_video_synthesis_async_call(
 
         # Start LLM invocation (creates span)
         handler.start_llm(invocation)
-
-        try:
-            # Execute the wrapped call (submit task)
-            result = wrapped(*args, **kwargs)
-
-            # Update invocation with async response data
-            _update_invocation_from_video_synthesis_async_response(
-                invocation, result
-            )
-            handler.stop_llm(invocation)
-            return result
-
-        except Exception as e:
-            error = Error(message=str(e), type=type(e))
-            handler.fail_llm(invocation, error)
-            raise
-
     except Exception as e:
         logger.exception(
             "Error in video synthesis async_call instrumentation wrapper: %s",
             e,
         )
         return wrapped(*args, **kwargs)
+
+    with _record_call_error(invocation, handler.fail_llm):
+        result = wrapped(*args, **kwargs)
+
+    with _suppress_instrumentation_errors():
+        # Update invocation with async response data
+        _update_invocation_from_video_synthesis_async_response(
+            invocation, result
+        )
+    with _suppress_instrumentation_errors():
+        handler.stop_llm(invocation)
+    return result
 
 
 def wrap_video_synthesis_wait(wrapped, instance, args, kwargs, handler=None):
@@ -182,11 +172,14 @@ def wrap_video_synthesis_wait(wrapped, instance, args, kwargs, handler=None):
         # Extract task and task_id
         task = args[0] if args else kwargs.get("task")
         task_id = _extract_task_id(task)
+    except Exception:
+        logger.exception("Failed to extract DashScope task ID")
+        task_id = None
 
-        if not task_id:
-            # If cannot extract task_id, skip instrumentation
-            return wrapped(*args, **kwargs)
+    if not task_id:
+        return wrapped(*args, **kwargs)
 
+    try:
         # Create invocation object
         invocation = _create_invocation_from_video_synthesis({}, "unknown")
         invocation.operation_name = "wait generate_content"
@@ -194,26 +187,17 @@ def wrap_video_synthesis_wait(wrapped, instance, args, kwargs, handler=None):
 
         # Start LLM invocation (creates span)
         handler.start_llm(invocation)
-
-        try:
-            # Execute the wrapped call (wait for task completion)
-            result = wrapped(*args, **kwargs)
-
-            # Update invocation with response data
-            _update_invocation_from_video_synthesis_response(
-                invocation, result
-            )
-            handler.stop_llm(invocation)
-
-            return result
-
-        except Exception as e:
-            error = Error(message=str(e), type=type(e))
-            handler.fail_llm(invocation, error)
-            raise
-
     except Exception as e:
         logger.exception(
             "Error in video synthesis wait instrumentation wrapper: %s", e
         )
         return wrapped(*args, **kwargs)
+
+    with _record_call_error(invocation, handler.fail_llm):
+        result = wrapped(*args, **kwargs)
+
+    with _suppress_instrumentation_errors():
+        _update_invocation_from_video_synthesis_response(invocation, result)
+    with _suppress_instrumentation_errors():
+        handler.stop_llm(invocation)
+    return result

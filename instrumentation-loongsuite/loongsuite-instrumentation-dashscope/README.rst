@@ -7,6 +7,8 @@ LoongSuite Instrumentation for DashScope
    :target: https://pypi.org/project/loongsuite-instrumentation-dashscope/
 
 This library allows tracing calls to Alibaba Cloud DashScope APIs.
+The instrumentation does not retry SDK requests. SDK exceptions propagate to
+the caller, and a failure to record the response preserves the SDK result.
 
 Installation
 ------------

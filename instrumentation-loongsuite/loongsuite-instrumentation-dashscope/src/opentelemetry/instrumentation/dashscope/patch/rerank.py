@@ -22,7 +22,8 @@ from opentelemetry.util.genai.extended_semconv.gen_ai_extended_attributes import
     GenAiExtendedProviderNameValues as GenAI,
 )
 from opentelemetry.util.genai.extended_types import RerankInvocation
-from opentelemetry.util.genai.types import Error
+
+from .common import _record_call_error, _suppress_instrumentation_errors
 
 logger = logging.getLogger(__name__)
 
@@ -58,21 +59,13 @@ def wrap_text_rerank_call(wrapped, instance, args, kwargs, handler=None):
 
         # Start rerank invocation (creates span)
         handler.start_rerank(invocation)
-
-        try:
-            # Execute the wrapped call
-            result = wrapped(*args, **kwargs)
-
-            # Successfully complete (sets attributes and ends span)
-            handler.stop_rerank(invocation)
-            return result
-
-        except Exception as e:
-            # Failure handling (sets error attributes and ends span)
-            error = Error(message=str(e), type=type(e))
-            handler.fail_rerank(invocation, error)
-            raise
-
     except Exception as e:
         logger.exception("Error in rerank instrumentation wrapper: %s", e)
         return wrapped(*args, **kwargs)
+
+    with _record_call_error(invocation, handler.fail_rerank):
+        result = wrapped(*args, **kwargs)
+
+    with _suppress_instrumentation_errors():
+        handler.stop_rerank(invocation)
+    return result

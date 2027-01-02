@@ -27,7 +27,11 @@ from ..utils import (
     _get_parameter,
     _update_invocation_from_response,
 )
-from .common import _is_streaming_response
+from .common import (
+    _is_streaming_response,
+    _record_call_error,
+    _suppress_instrumentation_errors,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -60,37 +64,30 @@ def wrap_generation_call(wrapped, instance, args, kwargs, handler=None):
 
         # Start LLM invocation (creates span)
         handler.start_llm(invocation)
-
-        try:
-            # Execute the wrapped call
-            result = wrapped(*args, **kwargs)
-
-            # Handle streaming response
-            if _is_streaming_response(result):
-                # Check incremental_output parameter (default is False, meaning full output)
-                incremental_output = _get_parameter(
-                    kwargs, "incremental_output"
-                )
-                return _wrap_sync_generator(
-                    result,
-                    handler,
-                    invocation,
-                    incremental_output=incremental_output,
-                )
-
-            # Handle non-streaming response
-            _update_invocation_from_response(invocation, result)
-            handler.stop_llm(invocation)
-            return result
-
-        except Exception as e:
-            error = Error(message=str(e), type=type(e))
-            handler.fail_llm(invocation, error)
-            raise
-
     except Exception as e:
         logger.exception("Error in instrumentation wrapper: %s", e)
         return wrapped(*args, **kwargs)
+
+    with _record_call_error(invocation, handler.fail_llm):
+        result = wrapped(*args, **kwargs)
+
+    with _suppress_instrumentation_errors():
+        # Handle streaming response
+        if _is_streaming_response(result):
+            # Check incremental_output parameter (default is False, meaning full output)
+            incremental_output = _get_parameter(kwargs, "incremental_output")
+            return _wrap_sync_generator(
+                result,
+                handler,
+                invocation,
+                incremental_output=incremental_output,
+            )
+
+        # Handle non-streaming response
+        _update_invocation_from_response(invocation, result)
+    with _suppress_instrumentation_errors():
+        handler.stop_llm(invocation)
+    return result
 
 
 async def wrap_aio_generation_call(
@@ -123,37 +120,30 @@ async def wrap_aio_generation_call(
 
         # Start LLM invocation (creates span)
         handler.start_llm(invocation)
-
-        try:
-            # Execute the wrapped call
-            result = await wrapped(*args, **kwargs)
-
-            # Handle streaming response
-            if _is_streaming_response(result):
-                # Check incremental_output parameter (default is False, meaning full output)
-                incremental_output = _get_parameter(
-                    kwargs, "incremental_output"
-                )
-                return _wrap_async_generator(
-                    result,
-                    handler,
-                    invocation,
-                    incremental_output=incremental_output,
-                )
-
-            # Handle non-streaming response
-            _update_invocation_from_response(invocation, result)
-            handler.stop_llm(invocation)
-            return result
-
-        except Exception as e:
-            error = Error(message=str(e), type=type(e))
-            handler.fail_llm(invocation, error)
-            raise
-
     except Exception as e:
         logger.exception("Error in async instrumentation wrapper: %s", e)
         return await wrapped(*args, **kwargs)
+
+    with _record_call_error(invocation, handler.fail_llm):
+        result = await wrapped(*args, **kwargs)
+
+    with _suppress_instrumentation_errors():
+        # Handle streaming response
+        if _is_streaming_response(result):
+            # Check incremental_output parameter (default is False, meaning full output)
+            incremental_output = _get_parameter(kwargs, "incremental_output")
+            return _wrap_async_generator(
+                result,
+                handler,
+                invocation,
+                incremental_output=incremental_output,
+            )
+
+        # Handle non-streaming response
+        _update_invocation_from_response(invocation, result)
+    with _suppress_instrumentation_errors():
+        handler.stop_llm(invocation)
+    return result
 
 
 def _wrap_sync_generator(

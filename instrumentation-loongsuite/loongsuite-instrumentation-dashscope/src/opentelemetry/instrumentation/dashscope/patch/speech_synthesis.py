@@ -18,8 +18,6 @@ from __future__ import annotations
 
 import logging
 
-from opentelemetry.util.genai.types import Error
-
 from ..utils import (
     _convert_speech_format_to_mime_type,
     _create_invocation_from_speech_synthesis,
@@ -27,6 +25,7 @@ from ..utils import (
     _update_invocation_from_speech_synthesis_response,
     _update_invocation_from_speech_synthesis_v2_response,
 )
+from .common import _record_call_error, _suppress_instrumentation_errors
 
 logger = logging.getLogger(__name__)
 
@@ -65,29 +64,22 @@ def wrap_speech_synthesis_call(wrapped, instance, args, kwargs, handler=None):
 
         # Start LLM invocation (creates span)
         handler.start_llm(invocation)
-
-        try:
-            # Execute the wrapped call
-            result = wrapped(*args, **kwargs)
-
-            # Update invocation with response data
-            _update_invocation_from_speech_synthesis_response(
-                invocation, result, mime_type
-            )
-            handler.stop_llm(invocation)
-
-            return result
-
-        except Exception as e:
-            error = Error(message=str(e), type=type(e))
-            handler.fail_llm(invocation, error)
-            raise
-
     except Exception as e:
         logger.exception(
             "Error in speech synthesis instrumentation wrapper: %s", e
         )
         return wrapped(*args, **kwargs)
+
+    with _record_call_error(invocation, handler.fail_llm):
+        result = wrapped(*args, **kwargs)
+
+    with _suppress_instrumentation_errors():
+        _update_invocation_from_speech_synthesis_response(
+            invocation, result, mime_type
+        )
+    with _suppress_instrumentation_errors():
+        handler.stop_llm(invocation)
+    return result
 
 
 # ============================================================================
@@ -129,27 +121,20 @@ def wrap_speech_synthesis_v2_call(
 
         # Start LLM invocation (creates span)
         handler.start_llm(invocation)
-
-        try:
-            # Execute the wrapped call
-            result = wrapped(*args, **kwargs)
-
-            # Update invocation with response data
-            if result is not None:
-                _update_invocation_from_speech_synthesis_v2_response(
-                    invocation, result, mime_type
-                )
-            handler.stop_llm(invocation)
-
-            return result
-
-        except Exception as e:
-            error = Error(message=str(e), type=type(e))
-            handler.fail_llm(invocation, error)
-            raise
-
     except Exception as e:
         logger.exception(
             "Error in speech synthesis V2 instrumentation wrapper: %s", e
         )
         return wrapped(*args, **kwargs)
+
+    with _record_call_error(invocation, handler.fail_llm):
+        result = wrapped(*args, **kwargs)
+
+    with _suppress_instrumentation_errors():
+        if result is not None:
+            _update_invocation_from_speech_synthesis_v2_response(
+                invocation, result, mime_type
+            )
+    with _suppress_instrumentation_errors():
+        handler.stop_llm(invocation)
+    return result

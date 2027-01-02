@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+- Fix repeated DashScope requests when the SDK raises or recording the response fails.
+
 ## Version 0.9.0 (2026-09-07)
 
 There are no changelog entries for this release.
