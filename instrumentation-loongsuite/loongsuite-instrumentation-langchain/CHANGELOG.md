@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Record conversation IDs on agent and chat spans from LangChain run
+  metadata, with LangGraph's thread ID as a fallback
+  ([#342](https://github.com/alibaba/loongsuite-python/issues/342)).
+
 - Apply `OTEL_INSTRUMENTATION_GENAI_MESSAGE_CONTENT_MAX_LENGTH` to chain
   inputs and outputs without cutting JSON values in the middle
   ([#308](https://github.com/alibaba/loongsuite-python/issues/308)).
