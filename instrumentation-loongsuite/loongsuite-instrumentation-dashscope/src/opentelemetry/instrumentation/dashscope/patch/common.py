@@ -17,6 +17,32 @@
 from __future__ import annotations
 
 import inspect
+import logging
+from contextlib import contextmanager
+
+from opentelemetry.util.genai.types import Error
+
+logger = logging.getLogger(__name__)
+
+
+@contextmanager
+def _suppress_instrumentation_errors():
+    """Telemetry failures must not change an SDK result or exception."""
+    try:
+        yield
+    except Exception:
+        logger.exception("Error recording DashScope telemetry")
+
+
+@contextmanager
+def _record_call_error(invocation, fail):
+    """Report an SDK error without masking it if the handler also fails."""
+    try:
+        yield
+    except Exception as exc:
+        with _suppress_instrumentation_errors():
+            fail(invocation, Error(message=str(exc), type=type(exc)))
+        raise
 
 
 def _is_streaming_response(result):
