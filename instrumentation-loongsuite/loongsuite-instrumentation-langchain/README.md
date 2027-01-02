@@ -133,6 +133,13 @@ loongsuite-instrument <your_run_command>
 | Embedding | `EMBEDDING` | `gen_ai.operation.name=embeddings`, `gen_ai.request.model`, `gen_ai.provider.name`, `server.address`, `server.port`, `gen_ai.embeddings.dimension.count`, `gen_ai.request.encoding_formats` |
 | Reranker | `RERANKER` | `gen_ai.operation.name=rerank_documents`, `gen_ai.request.model`, `gen_ai.rerank.documents.count`, `gen_ai.request.top_k`, `gen_ai.rerank.input_documents`, `gen_ai.rerank.output_documents` (when content capture enabled) |
 
+Agent and chat spans record `gen_ai.conversation.id` from the first nonblank
+string in run metadata under `gen_ai.conversation.id`, `session.id`,
+`session_id`, or `thread_id`, in that order. LangGraph exposes the
+configured thread ID in this metadata, so separate turns can be grouped
+without sharing a trace ID. Use opaque identifiers because this attribute
+is recorded even when message content capture is disabled.
+
 When span content capture is enabled, `OTEL_INSTRUMENTATION_GENAI_MESSAGE_CONTENT_MAX_LENGTH`
 limits `input.value` and `output.value` separately. A positive character limit
 allows JSON whitespace to be removed. If the value still exceeds the limit,

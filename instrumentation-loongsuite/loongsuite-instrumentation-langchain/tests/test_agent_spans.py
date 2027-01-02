@@ -125,6 +125,57 @@ def test_extract_langgraph_input_message_keeps_empty_content_tool_call():
     assert message.parts[0].id == "call_1"
 
 
+@pytest.mark.parametrize(
+    ("metadata", "expected"),
+    [
+        (
+            {
+                "gen_ai.conversation.id": "explicit",
+                "session.id": "session",
+                "session_id": "fallback",
+                "thread_id": "thread",
+            },
+            "explicit",
+        ),
+        ({"session.id": "session", "session_id": "other"}, "session"),
+        ({"session_id": "fallback", "thread_id": "thread"}, "fallback"),
+        ({"thread_id": "thread-a"}, "thread-a"),
+        (
+            {"gen_ai.conversation.id": " ", "session.id": 5, "thread_id": "b"},
+            "b",
+        ),
+        ({"thread_id": " ", "user_id": "user"}, None),
+        ({"session_id": ["user"], "thread_id": 12}, None),
+        ({}, None),
+    ],
+)
+def test_conversation_id_on_agent_and_chat_spans(
+    tracer_provider, span_exporter, metadata, expected
+):
+    tracer = LoongsuiteTracer(
+        handler=ExtendedTelemetryHandler(tracer_provider=tracer_provider),
+        tracer_provider=tracer_provider,
+    )
+    agent = _FakeRun("LangGraph", outputs={"output": "done"})
+    agent.metadata = metadata
+    tracer._start_agent(agent)
+    chat = _FakeRun(
+        "ChatOpenAI",
+        parent_run_id=agent.id,
+        inputs={"prompts": ["hello"]},
+        outputs={"generations": [[{"text": "hi"}]]},
+    )
+    chat.metadata = metadata
+    tracer._on_chat_model_start(chat)
+    tracer._on_llm_end(chat)
+    tracer._on_chain_end(agent)
+
+    spans = span_exporter.get_finished_spans()
+    assert len(spans) == 2
+    for span in spans:
+        assert span.attributes.get(GenAI.GEN_AI_CONVERSATION_ID) == expected
+
+
 def test_agent_context_colors_child_llm_and_tool_spans(
     tracer_provider, span_exporter
 ):

@@ -60,6 +60,7 @@ from opentelemetry.instrumentation.langchain.internal._utils import (
     DEEPAGENTS_REACT_STEP_NODE,
     LANGGRAPH_REACT_STEP_NODE,
     _documents_to_retrieval_documents,
+    _extract_conversation_id,
     _extract_finish_reasons,
     _extract_invocation_params,
     _extract_llm_input_messages,
@@ -324,6 +325,7 @@ class LoongsuiteTracer(BaseTracer):
             invocation = LLMInvocation(
                 request_model=_extract_model_name(run) or run.name or "",
                 provider=_extract_provider(run),
+                conversation_id=_extract_conversation_id(run),
                 input_messages=_extract_llm_input_messages(run),
                 temperature=params.get("temperature"),
                 top_p=params.get("top_p"),
@@ -529,6 +531,7 @@ class LoongsuiteTracer(BaseTracer):
         invocation = InvokeAgentInvocation(
             provider="langchain",
             agent_name=agent_name,
+            conversation_id=_extract_conversation_id(run),
             input_messages=input_messages,
         )
         agent_semantics = get_agent_semantics(run)

@@ -16,8 +16,12 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Mapping
 from typing import Any
 
+from opentelemetry.semconv._incubating.attributes import (
+    gen_ai_attributes as GenAI,
+)
 from opentelemetry.util.genai.extended_types import RetrievalDocument
 from opentelemetry.util.genai.types import (
     FunctionToolDefinition,
@@ -91,6 +95,24 @@ def _has_deepagents_metadata(run: Any) -> bool:
 # ---------------------------------------------------------------------------
 # Run data extraction helpers
 # ---------------------------------------------------------------------------
+
+
+def _extract_conversation_id(run: Any) -> str | None:
+    """Prefer explicit conversation metadata over LangGraph's thread ID."""
+    metadata = getattr(run, "metadata", None)
+    if not isinstance(metadata, Mapping):
+        return None
+
+    for key in (
+        GenAI.GEN_AI_CONVERSATION_ID,
+        "session.id",
+        "session_id",
+        "thread_id",
+    ):
+        value = metadata.get(key)
+        if isinstance(value, str) and value.strip():
+            return value
+    return None
 
 
 def _extract_model_name(run: Any) -> str | None:
